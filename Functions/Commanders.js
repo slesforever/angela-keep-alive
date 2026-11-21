@@ -228,23 +228,14 @@ async function handleSlashCommands(client, interaction) {
             return interaction.reply({ content: `✅ 已加入語音頻道：**${voiceChannel.name}**` });
         }
 
-        
-        if (commandName === 'play') {
-           console.log('[Music Debug]', {
-           commandName: interaction.commandName,
-           interactionType: interaction.constructor?.name,
-           optionsType: interaction.options?.constructor?.name,
-           getStringType: typeof interaction.options?.getString,
-           guildId: interaction.guildId,
-           userId: interaction.user?.id,
-    });
-
-    return MusicSystem.handlePlay(interaction);
-}
+        if (MusicSystem.handlesCommand(commandName)) {
+            return MusicSystem.handleInteraction(client, interaction);
+        }
 
         if (commandName === 'leave') {
             const connection = getVoiceConnection(interaction.guild.id);
             if (!connection) {
+                MusicSystem.stop(interaction.guild.id);
                 return interaction.reply({ content: '我現在沒有在任何語音頻道裡喔。', flags: MessageFlags.Ephemeral });
             }
             MusicSystem.stop(interaction.guild.id);
@@ -444,7 +435,7 @@ async function sendHelp(interaction) {
             { name: '🎰 賭博',              value: '`/gamble <金額>` — 下注 🌱 LightSeeds，50/50 勝負' },
             { name: '🎲 娛樂功能',           value: '`/gayrate` — 男同指數 ｜ `/lesbianrate` — 姬圈指數\n`/randomlywifu` — 從伺服器隨機抽一個人當老婆（純娛樂）' },
             { name: '👀 伺服器近況',          value: '`/whatsup` — 看看伺服器現在在聊什麼、誰在語音' },
-            { name: '🔊 語音控制',           value: '`/join` ｜ `/leave` ｜ `/status`' },
+            { name: '🔊 音樂與語音',         value: '`/play` ｜ `/queue` ｜ `/skip` ｜ `/pause` ｜ `/resume` ｜ `/loop`\n`/join` ｜ `/leave` ｜ `/status`' },
             { name: '🏆 成就與任務', value: '`/achievements` ｜ `/dailyquest`' },
             { name: '📰 社群檢測 (伺服器管理員)', value: '`/steam` ｜ `/tweet` ｜ `/youtube`\n`/setchannel` — 統一設定所有通知/功能頻道' },
             { name: '🛒 商城與抽獎', value: '`/shop` ｜ `/giveaway-create` ｜ `/giveaway-end`' },

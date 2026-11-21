@@ -4,7 +4,8 @@
   "description": "Angela Bot for Discord - Stream & Twitter Feature Version",
   "main": "Functions/Startup.js",
   "scripts": {
-    "start": "node Functions/Startup.js"
+    "start": "node Functions/Startup.js",
+    "test": "node --test"
   },
   "dependencies": {
     "discord.js": "^14.14.1",

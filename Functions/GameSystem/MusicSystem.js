@@ -1,515 +1,847 @@
-// Functions/MusicSystem.js
-// 音樂系統：播放 / 佇列 / skip / pause / resume / loop / stop
-//
-// 依賴（在專案根目錄執行）：
-//   npm i @discordjs/voice @distube/ytdl-core youtube-sr
-//
-// 這版修正的重點：
-//   1. 匯出名稱一次補齊（handlePlay / handleQueue / handleSkip ...），
-//      呼叫端不管用 MusicSystem.handlePlay() 還是 MusicSystem.play() 都能通，
-//      不會再出現 "MusicSystem.handlePlay is not a function"
-//   2. 新增 dispatch(subcommand, interaction)：子指令名稱會自動正規化與對應別名，
-//      真的找不到時直接拋出「可用名稱清單」，不用再猜
-//   3. 每台伺服器各自一份佇列狀態，loop 三態（off / track / queue）行為明確
-//   4. 播放器與語音連線只建立一次，佇列空了才離開，避免重複連線
-//
-// 可直接覆蓋 Functions/MusicSystem.js
+'use strict';
 
 const {
-    joinVoiceChannel,
-    createAudioPlayer,
-    createAudioResource,
-    AudioPlayerStatus,
-    VoiceConnectionStatus,
-    getVoiceConnection,
-    entersState,
-    StreamType,
-} = require('@discordjs/voice');
-const ytdl = require('@distube/ytdl-core');
-const YouTube = require('youtube-sr').default;
-const { EmbedBuilder } = require('discord.js');
+    EmbedBuilder,
+    MessageFlags,
+    PermissionFlagsBits,
+} = require('discord.js');
+const play = require('play-dl');
+const voice = require('@discordjs/voice');
 
-const MAX_QUEUE = Number(process.env.MUSIC_MAX_QUEUE || 100);
-
-const REQUEST_OPTIONS = {
-    headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
-    },
+const MAX_QUEUE_SIZE = 25;
+const MAX_TRACKED_QUEUE_MESSAGES = 10;
+const DISCONNECT_GRACE_MS = 10_000;
+const LOOP_MODES = new Set(['off', 'track', 'queue']);
+const LOOP_LABELS = {
+    off: '關閉',
+    track: '單曲循環',
+    queue: '整個佇列循環',
 };
 
-// guildId -> state
-const guilds = new Map();
+function createMusicSystem({
+    playApi = play,
+    voiceApi = voice,
+    logger = console,
+    maxQueueSize = MAX_QUEUE_SIZE,
+    disconnectGraceMs = DISCONNECT_GRACE_MS,
+} = {}) {
+    const guildQueues = new Map();
 
-function getGuildState(guildId) {
-    if (!guilds.has(guildId)) {
-        guilds.set(guildId, {
-            queue: [],
-            player: null,
-            connection: null,
-            current: null,
-            loop: 'off',          // off | track | queue
-            paused: false,
-            textChannelId: null,
-            voiceChannelId: null,
-            skipLoopOnce: false,
+    const idleStatus = voiceApi.AudioPlayerStatus?.Idle || 'idle';
+    const readyStatus = voiceApi.VoiceConnectionStatus?.Ready || 'ready';
+    const disconnectedStatus = voiceApi.VoiceConnectionStatus?.Disconnected || 'disconnected';
+    const destroyedStatus = voiceApi.VoiceConnectionStatus?.Destroyed || 'destroyed';
+
+    function cleanText(value, maxLength = 80) {
+        return String(value || '未知')
+            .replace(/[\r\n\t]+/g, ' ')
+            .replace(/@/g, '@\u200b')
+            .replace(/[`*_~|]/g, ' ')
+            .trim()
+            .slice(0, maxLength) || '未知';
+    }
+
+    function formatDuration(seconds) {
+        const total = Number(seconds);
+        if (!Number.isFinite(total) || total <= 0) return '未知時長';
+
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const remainingSeconds = Math.floor(total % 60);
+        if (hours) {
+            return `${hours}:${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+        }
+        return `${minutes}:${String(remainingSeconds).padStart(2, '0')}`;
+    }
+
+    function buildQueueEmbed(state, notice = '') {
+        const current = state?.current;
+        const upcoming = state?.queue || [];
+        const status = state?.player?.state?.status;
+        const statusLabel = status === voiceApi.AudioPlayerStatus?.Paused
+            ? '已暫停'
+            : status === voiceApi.AudioPlayerStatus?.Buffering
+                ? '載入中'
+                : current
+                    ? '播放中'
+                    : '閒置';
+
+        const lines = [
+            current
+                ? `**目前播放（${statusLabel}）：** ${cleanText(current.title, 55)}\n<${current.url}> · ${formatDuration(current.durationInSec)} · 點播者：${cleanText(current.requesterName, 20)}`
+                : '**目前播放：** 無',
+            '',
+            `**待播順序（${upcoming.length} 首）：**`,
+        ];
+
+        if (upcoming.length) {
+            for (const [index, track] of upcoming.entries()) {
+                lines.push(
+                    `**${String(index + 1).padStart(2, '0')}.** ${cleanText(track.title, 48)} · ${formatDuration(track.durationInSec)} · ${cleanText(track.requesterName, 16)} · <${track.url}>`
+                );
+            }
+        } else {
+            lines.push('佇列目前是空的。');
+        }
+
+        if (notice) lines.push('', cleanText(notice, 180));
+
+        return new EmbedBuilder()
+            .setTitle('🎵 音樂播放佇列')
+            .setColor(0x5865f2)
+            .setDescription(lines.join('\n').slice(0, 4000))
+            .setFooter({
+                text: `循環：${LOOP_LABELS[state?.loopMode || 'off']} · 最多可排隊 ${maxQueueSize} 首`,
+            });
+    }
+
+    async function reply(interaction, payload, { ephemeral = false } = {}) {
+        const message = typeof payload === 'string' ? { content: payload } : { ...payload };
+        if (ephemeral) message.flags = MessageFlags.Ephemeral;
+
+        if (interaction.deferred && interaction.editReply) {
+            return interaction.editReply(message);
+        }
+        if (interaction.replied && interaction.followUp) {
+            return interaction.followUp(message);
+        }
+        return interaction.reply(message);
+    }
+
+    async function sendNotice(state, content) {
+        const client = state?.client;
+        const channelId = state?.lastTextChannelId;
+        if (!client || !channelId) return;
+
+        try {
+            const channel =
+                client.channels?.cache?.get(channelId) ||
+                await client.channels?.fetch?.(channelId);
+            if (channel?.isTextBased?.()) {
+                await channel.send({
+                    content,
+                    allowedMentions: { parse: [] },
+                });
+            }
+        } catch (error) {
+            logger.warn?.('[MusicSystem] 無法發送播放狀態通知:', error.message);
+        }
+    }
+
+    function updateQueueMessage(state, notice = '') {
+        if (!state?.queueMessages?.size) return Promise.resolve();
+        const embed = buildQueueEmbed(state, notice);
+        const messages = [...state.queueMessages];
+        state.updatePromise = state.updatePromise
+            .catch(() => {})
+            .then(async () => {
+                const results = await Promise.allSettled(
+                    messages.map(message => message.edit({ embeds: [embed] }))
+                );
+                results.forEach((result, index) => {
+                    if (result.status === 'rejected') {
+                        state.queueMessages.delete(messages[index]);
+                    }
+                });
+            });
+        return state.updatePromise;
+    }
+
+    function destroyStream(state) {
+        const stream = state?.stream;
+        state.stream = null;
+        if (stream && !stream.destroyed && typeof stream.destroy === 'function') {
+            stream.destroy();
+        }
+    }
+
+    function disposeState(guildId, state) {
+        if (!state || state.closing) return;
+        state.closing = true;
+        state.playToken += 1;
+        if (state.disconnectTimer) clearTimeout(state.disconnectTimer);
+        state.disconnectTimer = null;
+        state.queue.length = 0;
+        state.current = null;
+        state.resource = null;
+        destroyStream(state);
+
+        try {
+            if (state.player.state.status !== idleStatus) {
+                state.player.stop(true);
+            }
+        } catch (error) {
+            logger.warn?.('[MusicSystem] 清理播放器時發生錯誤:', error.message);
+        }
+
+        if (guildQueues.get(guildId) === state) {
+            guildQueues.delete(guildId);
+        }
+    }
+
+    function handleConnectionLost(guildId, state, reason) {
+        if (guildQueues.get(guildId) !== state || state.closing) return;
+        const connection = state.connection;
+        disposeState(guildId, state);
+        void updateQueueMessage(state, reason);
+        void sendNotice(state, `⚠️ ${reason}`);
+        if (connection?.state?.status !== destroyedStatus) {
+            try {
+                connection?.destroy?.();
+            } catch {}
+        }
+    }
+
+    function onConnectionStateChange(guildId, state, _oldState, newState) {
+        if (guildQueues.get(guildId) !== state || state.closing) return;
+
+        if (newState.status === readyStatus) {
+            if (state.disconnectTimer) clearTimeout(state.disconnectTimer);
+            state.disconnectTimer = null;
+            return;
+        }
+
+        if (newState.status === destroyedStatus) {
+            handleConnectionLost(guildId, state, '語音連線已結束，播放佇列已清除。');
+            return;
+        }
+
+        if (newState.status === disconnectedStatus && !state.disconnectTimer) {
+            state.disconnectTimer = setTimeout(() => {
+                state.disconnectTimer = null;
+                if (state.connection.state?.status === disconnectedStatus) {
+                    handleConnectionLost(guildId, state, '語音連線中斷，播放佇列已清除。');
+                }
+            }, disconnectGraceMs);
+            state.disconnectTimer.unref?.();
+        }
+    }
+
+    function handlePlayerIdle(guildId, state) {
+        if (guildQueues.get(guildId) !== state || state.closing || state.advancing) return;
+
+        const finished = state.current;
+        destroyStream(state);
+        state.current = null;
+        state.resource = null;
+
+        if (finished && !state.skipRequested && !state.currentFailed) {
+            if (state.loopMode === 'track') {
+                state.queue.unshift(finished);
+            } else if (state.loopMode === 'queue') {
+                state.queue.push(finished);
+            }
+        }
+
+        state.skipRequested = false;
+        state.currentFailed = false;
+        void updateQueueMessage(state);
+        void playNext(guildId, state).catch(error => {
+            logger.error?.('[MusicSystem] 播放下一首時發生錯誤:', error);
         });
     }
-    return guilds.get(guildId);
-}
 
-// ── 回覆工具（相容已被 defer 或已回覆的情況）────────────────
+    function handlePlayerError(guildId, state, error) {
+        if (guildQueues.get(guildId) !== state || state.closing) return;
+        const failedTrack = error?.resource?.metadata;
+        if (
+            (failedTrack && failedTrack !== state.current) ||
+            (error?.resource && state.resource && error.resource !== state.resource) ||
+            !state.current
+        ) {
+            return;
+        }
+        logger.error?.(`[MusicSystem] Guild ${guildId} 播放錯誤:`, error);
+        state.currentFailed = true;
+        state.skipRequested = false;
+        void sendNotice(state, '⚠️ 目前歌曲播放失敗，正在嘗試播放下一首。');
 
-async function defer(interaction) {
-    if (interaction.deferred || interaction.replied) return;
-    await interaction.deferReply();
-}
-
-async function respond(interaction, payload) {
-    if (interaction.deferred || interaction.replied) {
-        return interaction.editReply(payload);
-    }
-    return interaction.reply(payload);
-}
-
-// ── 解析歌曲 ─────────────────────────────────────────────────
-
-async function resolveTracks(input, requester) {
-    const text = String(input || '').trim();
-    if (!text) return [];
-
-    if (ytdl.validateURL(text)) {
-        const info = await ytdl.getInfo(text, { requestOptions: REQUEST_OPTIONS });
-        const v = info.videoDetails;
-        return [{
-            title: v.title,
-            url: v.videoUrl,
-            duration: Number(v.lengthSeconds) || 0,
-            requestedBy: requester || null,
-            thumbnail: v.thumbnails?.[v.thumbnails.length - 1]?.url || null,
-        }];
+        if (state.player.state.status === idleStatus) {
+            handlePlayerIdle(guildId, state);
+        } else {
+            state.player.stop(true);
+        }
     }
 
-    const results = await YouTube.search(text, { limit: 1, type: 'video' });
-    if (!results?.length) return [];
+    function createGuildState(guildId, connection, client, channelId) {
+        const player = voiceApi.createAudioPlayer({
+            behaviors: {
+                noSubscriber: voiceApi.NoSubscriberBehavior?.Pause,
+            },
+        });
+        const state = {
+            guildId,
+            connection,
+            player,
+            queue: [],
+            current: null,
+            resource: null,
+            loopMode: 'off',
+            stream: null,
+            advancing: false,
+            closing: false,
+            currentFailed: false,
+            skipRequested: false,
+            playToken: 0,
+            disconnectTimer: null,
+            client,
+            lastTextChannelId: channelId,
+            queueMessages: new Set(),
+            updatePromise: Promise.resolve(),
+        };
 
-    const v = results[0];
-    return [{
-        title: v.title,
-        url: v.url,
-        duration: Math.round((v.duration || 0) / 1000),
-        requestedBy: requester || null,
-        thumbnail: v.thumbnail?.url || null,
-    }];
-}
-
-function createStream(url) {
-    return ytdl(url, {
-        filter: 'audioonly',
-        quality: 'highestaudio',
-        highWaterMark: 1 << 25,
-        requestOptions: REQUEST_OPTIONS,
-    });
-}
-
-function formatDuration(seconds) {
-    const total = Number(seconds) || 0;
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = total % 60;
-    const pad = n => String(n).padStart(2, '0');
-    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}
-
-// ── 語音連線與播放器 ─────────────────────────────────────────
-
-async function ensureConnection(guild, voiceChannel) {
-    const st = getGuildState(guild.id);
-
-    if (st.connection && st.connection.state.status !== VoiceConnectionStatus.Destroyed) {
-        if (st.voiceChannelId === voiceChannel.id) return st.connection;
-        st.connection.destroy();
+        player.on(voiceApi.AudioPlayerStatus.Idle, () => handlePlayerIdle(guildId, state));
+        player.on('stateChange', () => {
+            void updateQueueMessage(state);
+        });
+        player.on('error', error => handlePlayerError(guildId, state, error));
+        connection.on('stateChange', (oldState, newState) => {
+            onConnectionStateChange(guildId, state, oldState, newState);
+        });
+        connection.on('error', error => {
+            logger.error?.(`[MusicSystem] Guild ${guildId} 語音連線錯誤:`, error);
+            handleConnectionLost(guildId, state, '語音連線發生錯誤，播放佇列已清除。');
+        });
+        connection.subscribe(player);
+        guildQueues.set(guildId, state);
+        return state;
     }
 
-    const existing = getVoiceConnection(guild.id);
-    if (existing && existing.state.status !== VoiceConnectionStatus.Destroyed) {
-        if (st.voiceChannelId === voiceChannel.id) {
-            st.connection = existing;
+    function getGuildState(guildId) {
+        return guildQueues.get(String(guildId)) || null;
+    }
+
+    function getQueueSnapshot(guildId) {
+        const state = getGuildState(guildId);
+        return {
+            exists: Boolean(state),
+            current: state?.current ? { ...state.current } : null,
+            queue: state?.queue.map(track => ({ ...track })) || [],
+            loopMode: state?.loopMode || 'off',
+            playerStatus: state?.player?.state?.status || idleStatus,
+        };
+    }
+
+    async function playNext(guildId, state) {
+        if (
+            state.advancing ||
+            state.closing ||
+            guildQueues.get(guildId) !== state ||
+            state.player.state.status !== idleStatus
+        ) {
+            return;
+        }
+
+        state.advancing = true;
+        while (state.queue.length && !state.closing) {
+            const track = state.queue.shift();
+            state.current = track;
+            state.resource = null;
+            state.currentFailed = false;
+            state.skipRequested = false;
+            const token = ++state.playToken;
+            void updateQueueMessage(state);
+
+            let source;
+            try {
+                source = await playApi.stream(track.url, {
+                    quality: 2,
+                    discordPlayerCompatibility: true,
+                });
+                if (!source?.stream) {
+                    throw new Error('YouTube 沒有提供可播放的音訊串流。');
+                }
+            } catch (error) {
+                if (state.closing || guildQueues.get(guildId) !== state) {
+                    state.advancing = false;
+                    return;
+                }
+                if (token !== state.playToken) {
+                    state.current = null;
+                    state.advancing = false;
+                    state.skipRequested = false;
+                    state.currentFailed = false;
+                    void updateQueueMessage(state);
+                    return playNext(guildId, state);
+                }
+
+                state.current = null;
+                state.currentFailed = false;
+                logger.warn?.(`[MusicSystem] 無法播放 ${track.url}:`, error.message);
+                void sendNotice(state, `⚠️「${cleanText(track.title, 60)}」無法播放，已略過並繼續佇列。`);
+                continue;
+            }
+
+            if (
+                state.closing ||
+                guildQueues.get(guildId) !== state ||
+                token !== state.playToken
+            ) {
+                source.stream.destroy?.();
+                if (state.closing || guildQueues.get(guildId) !== state) {
+                    state.advancing = false;
+                    return;
+                }
+                state.current = null;
+                state.advancing = false;
+                state.skipRequested = false;
+                state.currentFailed = false;
+                void updateQueueMessage(state);
+                return playNext(guildId, state);
+            }
+
+            try {
+                state.stream = source.stream;
+                const resource = voiceApi.createAudioResource(source.stream, {
+                    inputType: source.type,
+                    metadata: track,
+                });
+                state.resource = resource;
+                state.player.play(resource);
+                state.advancing = false;
+                void updateQueueMessage(state);
+                return;
+            } catch (error) {
+                destroyStream(state);
+                state.current = null;
+                state.resource = null;
+                logger.warn?.(`[MusicSystem] 無法建立音訊資源 ${track.url}:`, error.message);
+                void sendNotice(state, `⚠️「${cleanText(track.title, 60)}」無法播放，已略過並繼續佇列。`);
+            }
+        }
+
+        state.current = null;
+        state.advancing = false;
+        void updateQueueMessage(state);
+    }
+
+    async function resolveTrack(input, requester) {
+        const query = String(input || '').trim();
+        if (!query) {
+            const error = new Error('請輸入 YouTube 影片連結或搜尋關鍵字。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        let kind = false;
+        try {
+            kind = await playApi.validate(query);
+        } catch (error) {
+            logger.warn?.('[MusicSystem] 驗證 YouTube 來源失敗，改用搜尋判斷:', error.message);
+        }
+
+        if (kind === 'yt_playlist') {
+            const error = new Error('首版只支援單支 YouTube 影片，播放清單尚未開放。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        if (kind && kind !== 'yt_video' && kind !== 'search') {
+            const error = new Error('目前只支援 YouTube 影片連結或搜尋關鍵字。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        let video;
+        if (kind === 'yt_video') {
+            try {
+                const info = await playApi.video_basic_info(query);
+                video = info?.video_details;
+            } catch (error) {
+                logger.warn?.('[MusicSystem] 讀取 YouTube 影片資訊失敗:', error.message);
+                const userError = new Error('無法讀取這支 YouTube 影片；請確認影片公開且可播放。');
+                userError.userFacing = true;
+                throw userError;
+            }
+        } else {
+            if (/^https?:\/\//i.test(query)) {
+                const error = new Error('這個連結不是支援的 YouTube 單曲影片連結。');
+                error.userFacing = true;
+                throw error;
+            }
+
+            let results;
+            try {
+                results = await playApi.search(query, {
+                    limit: 1,
+                    source: { youtube: 'video' },
+                });
+            } catch (error) {
+                logger.warn?.('[MusicSystem] YouTube 搜尋失敗:', error.message);
+                const userError = new Error('YouTube 搜尋暫時失敗，請稍後重試或直接貼上影片連結。');
+                userError.userFacing = true;
+                throw userError;
+            }
+            video = results?.[0];
+        }
+
+        if (!video) {
+            const error = new Error('找不到可播放的 YouTube 影片，請換個關鍵字試試。');
+            error.userFacing = true;
+            throw error;
+        }
+        if (video.live || !Number.isFinite(Number(video.durationInSec)) || Number(video.durationInSec) <= 0) {
+            const error = new Error('目前不支援直播或沒有有效時長的影片。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        let videoUrl = video.url;
+        try {
+            const parsed = new URL(videoUrl);
+            const host = parsed.hostname.toLowerCase();
+            const isYoutubeHost = [
+                'youtube.com',
+                'www.youtube.com',
+                'm.youtube.com',
+                'music.youtube.com',
+                'youtu.be',
+                'www.youtu.be',
+            ].includes(host);
+            if (!isYoutubeHost) throw new Error('非 YouTube 網域');
+
+            const videoId =
+                video.id ||
+                parsed.searchParams.get('v') ||
+                (host.includes('youtu.be') ? parsed.pathname.slice(1).split('/')[0] : '') ||
+                parsed.pathname.match(/\/(?:shorts|live|embed)\/([^/?]+)/)?.[1];
+            if (!videoId || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+                throw new Error('無法確認 YouTube 影片 ID');
+            }
+            videoUrl = `https://youtu.be/${videoId}`;
+        } catch {
+            const error = new Error('無法確認影片網址，請換個 YouTube 連結或搜尋詞。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        if (!videoUrl) {
+            const error = new Error('這支影片沒有可用的 YouTube 網址。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        return {
+            title: cleanText(video.title || 'YouTube 影片', 100),
+            url: videoUrl,
+            durationInSec: Number(video.durationInSec),
+            durationRaw: video.durationRaw || formatDuration(video.durationInSec),
+            thumbnail: video.thumbnails?.[0]?.url || null,
+            requesterId: requester.id,
+            requesterName: cleanText(requester.username || requester.globalName || '使用者', 32),
+            requestedAt: Date.now(),
+        };
+    }
+
+    async function getRequesterVoiceChannel(interaction) {
+        const guild = interaction.guild;
+        if (!guild) return null;
+        let member = interaction.member;
+        if (guild.members?.fetch) {
+            member = await guild.members.fetch(interaction.user.id).catch(() => member);
+        }
+        return member?.voice?.channel || null;
+    }
+
+    async function ensureVoiceConnection(interaction, voiceChannel) {
+        const guild = interaction.guild;
+        const guildId = String(interaction.guildId || guild?.id || '');
+        if (!guildId || !guild) {
+            const error = new Error('音樂播放只能在伺服器中使用。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        let botMember = guild.members?.me;
+        if (!botMember && guild.members?.fetchMe) {
+            botMember = await guild.members.fetchMe().catch(() => null);
+        }
+        if (botMember && voiceChannel.permissionsFor) {
+            const permissions = voiceChannel.permissionsFor(botMember);
+            if (
+                !permissions?.has(PermissionFlagsBits.Connect) ||
+                !permissions?.has(PermissionFlagsBits.Speak)
+            ) {
+                const error = new Error('Angela 需要此語音頻道的「連線」與「發言」權限。');
+                error.userFacing = true;
+                throw error;
+            }
+        }
+
+        let connection = voiceApi.getVoiceConnection(guildId);
+        if (connection?.state?.status === destroyedStatus) connection = null;
+
+        if (connection?.joinConfig?.channelId && connection.joinConfig.channelId !== voiceChannel.id) {
+            const error = new Error('Angela 已在另一個語音頻道；請先使用 `/leave` 再重新播放。');
+            error.userFacing = true;
+            throw error;
+        }
+
+        let createdConnection = false;
+        if (!connection) {
+            try {
+                connection = voiceApi.joinVoiceChannel({
+                    channelId: voiceChannel.id,
+                    guildId,
+                    adapterCreator: guild.voiceAdapterCreator,
+                    selfDeaf: true,
+                });
+                createdConnection = true;
+            } catch (error) {
+                logger.error?.('[MusicSystem] 加入語音頻道失敗:', error);
+                const userError = new Error('無法加入語音頻道，請確認 Angela 有連線權限。');
+                userError.userFacing = true;
+                throw userError;
+            }
+        }
+
+        try {
+            if (connection.state?.status !== readyStatus) {
+                await voiceApi.entersState(connection, readyStatus, 15_000);
+            }
+        } catch (error) {
+            if (createdConnection) connection.destroy?.();
+            logger.error?.('[MusicSystem] 等待語音連線就緒失敗:', error);
+            const userError = new Error('語音連線逾時，請稍後再試。');
+            userError.userFacing = true;
+            throw userError;
+        }
+
+        return { connection, guildId };
+    }
+
+    function getOrCreateGuildState(guildId, connection, client, channelId) {
+        const existing = guildQueues.get(guildId);
+        if (existing && existing.connection === connection && !existing.closing) {
+            existing.client = client;
+            existing.lastTextChannelId = channelId || existing.lastTextChannelId;
             return existing;
         }
-        existing.destroy();
+        if (existing) disposeState(guildId, existing);
+        return createGuildState(guildId, connection, client, channelId);
     }
 
-    const connection = joinVoiceChannel({
-        channelId: voiceChannel.id,
-        guildId: guild.id,
-        adapterCreator: guild.voiceAdapterCreator,
-        selfDeaf: true,
-    });
-
-    st.connection = connection;
-    st.voiceChannelId = voiceChannel.id;
-
-    try {
-        await entersState(connection, VoiceConnectionStatus.Ready, 20000);
-    } catch (_) {
-        console.warn('[Music] 語音連線尚未就緒，仍先排入佇列');
-    }
-
-    return connection;
-}
-
-function ensurePlayer(guildId) {
-    const st = getGuildState(guildId);
-    if (st.player) return st.player;
-
-    const player = createAudioPlayer();
-    st.player = player;
-
-    player.on(AudioPlayerStatus.Idle, () => {
-        void playNext(guildId);
-    });
-
-    player.on('error', (error) => {
-        console.error(`[Music] 播放器錯誤：${error.message}`);
-        void playNext(guildId);
-    });
-
-    return player;
-}
-
-// ── 播放核心 ─────────────────────────────────────────────────
-
-function cleanup(guildId) {
-    const st = getGuildState(guildId);
-    st.current = null;
-    st.paused = false;
-    st.queue = [];
-
-    if (st.player) {
-        st.player.stop();
-        st.player = null;
-    }
-    if (st.connection) {
-        st.connection.destroy();
-        st.connection = null;
-    }
-    st.voiceChannelId = null;
-}
-
-async function playNext(guildId) {
-    const st = getGuildState(guildId);
-    const bypassLoop = st.skipLoopOnce;
-    st.skipLoopOnce = false;
-
-    let track = null;
-
-    if (!bypassLoop && st.loop === 'track' && st.current) {
-        track = st.current;
-    } else {
-        if (!bypassLoop && st.loop === 'queue' && st.current) {
-            st.queue.push(st.current);
+    async function handlePlay(client, interaction) {
+        if (!interaction.guildId || !interaction.guild) {
+            return reply(interaction, '❌ 音樂播放只能在伺服器中使用。', { ephemeral: true });
         }
-        track = st.queue.shift() || null;
-    }
 
-    if (!track) {
-        cleanup(guildId);
-        return null;
-    }
+        await interaction.deferReply();
+        try {
+            const voiceChannel = await getRequesterVoiceChannel(interaction);
+            if (!voiceChannel) {
+                return reply(interaction, '❌ 請先加入語音頻道，再使用 `/play`。');
+            }
 
-    st.current = track;
-    st.paused = false;
+            const track = await resolveTrack(
+                interaction.options.getString('musiclink'),
+                interaction.user
+            );
+            const guildId = String(interaction.guildId);
+            const existing = guildQueues.get(guildId);
+            if (existing?.queue.length >= maxQueueSize) {
+                return reply(
+                    interaction,
+                    `❌ 待播清單已滿（最多 ${maxQueueSize} 首），請等歌曲播放或先清理佇列。`
+                );
+            }
 
-    try {
-        const resource = createAudioResource(createStream(track.url), {
-            inputType: StreamType.Arbitrary,
-        });
-        ensurePlayer(guildId).play(resource);
-        return track;
-    } catch (error) {
-        console.error(`[Music] 無法播放「${track.title}」：${error.message}`);
-        return playNext(guildId);
-    }
-}
+            const { connection } = await ensureVoiceConnection(interaction, voiceChannel);
+            const state = getOrCreateGuildState(
+                guildId,
+                connection,
+                client,
+                interaction.channelId || interaction.channel?.id
+            );
+            if (state.queue.length >= maxQueueSize) {
+                return reply(
+                    interaction,
+                    `❌ 待播清單已滿（最多 ${maxQueueSize} 首），請等歌曲播放或先清理佇列。`
+                );
+            }
 
-// ── 指令處理函式 ─────────────────────────────────────────────
+            state.queue.push(track);
+            const position = state.queue.length;
+            if (state.player.state.status === idleStatus && !state.advancing) {
+                await playNext(guildId, state);
+            }
+            await updateQueueMessage(state);
 
-async function handlePlay(interaction) {
-    const query =
-        interaction.options?.getString('query') ||
-        interaction.options?.getString('song') ||
-        interaction.options?.getString('url') ||
-        interaction.options?.getString('name');
+            if (state.current !== track && !state.queue.includes(track)) {
+                return reply(interaction, `⚠️「${cleanText(track.title, 80)}」無法開始播放，已略過。請嘗試其他影片。`);
+            }
 
-    if (!query) {
-        return respond(interaction, { content: '❌ 請提供歌曲名稱或網址。', ephemeral: true });
-    }
-
-    const voiceChannel = interaction.member?.voice?.channel;
-    if (!voiceChannel) {
-        return respond(interaction, { content: '❌ 請先加入語音頻道。', ephemeral: true });
-    }
-
-    await defer(interaction);
-
-    const st = getGuildState(interaction.guildId);
-    st.textChannelId = interaction.channelId;
-
-    let tracks;
-    try {
-        tracks = await resolveTracks(query, interaction.user?.username);
-    } catch (error) {
-        return respond(interaction, { content: `❌ 解析歌曲失敗：${error.message}` });
-    }
-
-    if (!tracks.length) {
-        return respond(interaction, { content: '❌ 找不到符合的歌曲。' });
-    }
-
-    if (st.queue.length >= MAX_QUEUE) {
-        return respond(interaction, { content: `❌ 佇列已滿（上限 ${MAX_QUEUE} 首）。` });
-    }
-
-    await ensureConnection(interaction.guild, voiceChannel);
-
-    const wasPlaying = Boolean(st.current);
-    st.queue.push(...tracks);
-
-    if (!wasPlaying) {
-        const started = await playNext(interaction.guildId);
-        if (!started) {
-            return respond(interaction, { content: '❌ 播放失敗，請換一首試試。' });
+            const isNowPlaying = state.current === track;
+            return reply(
+                interaction,
+                `✅ 已${isNowPlaying ? '開始播放' : `加入待播第 ${position} 位`}: **${cleanText(track.title, 100)}** · ${formatDuration(track.durationInSec)}`
+            );
+        } catch (error) {
+            if (!error.userFacing) {
+                logger.error?.('[MusicSystem] 加入歌曲失敗:', error);
+            }
+            return reply(
+                interaction,
+                `❌ ${error.userFacing ? error.message : '歌曲加入或播放失敗，請稍後重試。'}`
+            );
         }
-        const track = started;
-        return respond(interaction, {
-            content: `▶️ 正在播放 **${track.title}** \`${formatDuration(track.duration)}\``,
+    }
+
+    async function handleQueue(_client, interaction) {
+        if (!interaction.guildId) {
+            return reply(interaction, '❌ 音樂佇列只能在伺服器中查看。', { ephemeral: true });
+        }
+
+        const guildId = String(interaction.guildId);
+        const state = guildQueues.get(guildId);
+        const result = await interaction.reply({
+            embeds: [buildQueueEmbed(state)],
         });
+        if (state) {
+            state.lastTextChannelId = interaction.channelId || interaction.channel?.id || state.lastTextChannelId;
+            if (interaction.fetchReply) {
+                const message = await interaction.fetchReply().catch(() => null);
+                if (message?.edit) {
+                    state.queueMessages.add(message);
+                    while (state.queueMessages.size > MAX_TRACKED_QUEUE_MESSAGES) {
+                        state.queueMessages.delete(state.queueMessages.values().next().value);
+                    }
+                    await updateQueueMessage(state);
+                }
+            } else if (result?.edit) {
+                state.queueMessages.add(result);
+            }
+        }
+        return result;
     }
 
-    const track = tracks[0];
-    return respond(interaction, {
-        content: `➕ 已加入佇列：**${track.title}** \`${formatDuration(track.duration)}\`（第 ${st.queue.length} 首）`,
-    });
-}
+    async function handleSkip(_client, interaction) {
+        const guildId = String(interaction.guildId || '');
+        const state = guildQueues.get(guildId);
+        if (!guildId || !interaction.guild) {
+            return reply(interaction, '❌ 音樂控制只能在伺服器中使用。', { ephemeral: true });
+        }
+        if (!state?.current) {
+            return reply(interaction, 'ℹ️ 目前沒有正在播放的歌曲。', { ephemeral: true });
+        }
 
-async function handleQueue(interaction) {
-    const st = getGuildState(interaction.guildId);
+        const title = cleanText(state.current.title, 80);
+        const hasNext = state.queue.length > 0;
+        state.skipRequested = true;
+        state.playToken += 1;
 
-    if (!st.current && !st.queue.length) {
-        return respond(interaction, { content: '📭 佇列是空的，用 `/music play` 點一首吧。', ephemeral: true });
-    }
+        if (state.player.state.status !== idleStatus) {
+            state.player.stop(true);
+        } else if (!state.advancing) {
+            handlePlayerIdle(guildId, state);
+        }
 
-    const loopLabel = { off: '關閉', track: '單曲循環', queue: '整張循環' }[st.loop] || '關閉';
-
-    const lines = st.queue.slice(0, 10).map((t, i) => {
-        return `${i + 1}. **${t.title}** \`${formatDuration(t.duration)}\``;
-    });
-
-    const more = st.queue.length > 10 ? `\n…還有 ${st.queue.length - 10} 首` : '';
-
-    const embed = new EmbedBuilder()
-        .setTitle('🎵 播放佇列')
-        .setColor(0x5865f2)
-        .setDescription(
-            [
-                st.current
-                    ? `**目前播放**\n${st.paused ? '⏸' : '▶️'} **${st.current.title}** \`${formatDuration(st.current.duration)}\``
-                    : '**目前播放**\n（無）',
-                '',
-                `**接下來**\n${lines.join('\n') || '（沒有下一首）'}${more}`,
-            ].join('\n')
-        )
-        .setFooter({ text: `循環：${loopLabel}　|　共 ${st.queue.length} 首待播` });
-
-    if (st.current?.thumbnail) {
-        embed.setThumbnail(st.current.thumbnail);
-    }
-
-    return respond(interaction, { embeds: [embed] });
-}
-
-async function handleSkip(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    if (!st.current) {
-        return respond(interaction, { content: '❌ 目前沒有正在播放的歌曲。', ephemeral: true });
-    }
-
-    const skipped = st.current.title;
-    st.skipLoopOnce = true;
-
-    if (st.player) {
-        st.player.stop();
-    } else {
-        await playNext(interaction.guildId);
-    }
-
-    return respond(interaction, { content: `⏭ 已跳過 **${skipped}**` });
-}
-
-async function handlePause(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    if (!st.current) {
-        return respond(interaction, { content: '❌ 目前沒有正在播放的歌曲。', ephemeral: true });
-    }
-    if (st.paused) {
-        return respond(interaction, { content: '⏸ 已經在暫停狀態了。', ephemeral: true });
-    }
-
-    st.player?.pause();
-    st.paused = true;
-
-    return respond(interaction, { content: `⏸ 已暫停 **${st.current.title}**` });
-}
-
-async function handleResume(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    if (!st.current) {
-        return respond(interaction, { content: '❌ 目前沒有正在播放的歌曲。', ephemeral: true });
-    }
-    if (!st.paused) {
-        return respond(interaction, { content: '▶️ 目前本來就在播放。', ephemeral: true });
-    }
-
-    st.player?.unpause();
-    st.paused = false;
-
-    return respond(interaction, { content: `▶️ 已繼續播放 **${st.current.title}**` });
-}
-
-async function handleLoop(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    const requested = String(interaction.options?.getString('mode') || '').toLowerCase();
-    const cycle = { off: 'track', track: 'queue', queue: 'off' };
-
-    let next;
-    if (['off', 'track', 'queue'].includes(requested)) {
-        next = requested;
-    } else if (requested === 'on') {
-        next = 'track';
-    } else if (requested === 'all') {
-        next = 'queue';
-    } else {
-        next = cycle[st.loop] || 'off';
-    }
-
-    st.loop = next;
-
-    const label = { off: '關閉', track: '單曲循環', queue: '整張循環' }[next];
-    return respond(interaction, { content: `🔁 循環模式：**${label}**` });
-}
-
-async function handleStop(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    if (!st.current && !st.queue.length && !st.connection) {
-        return respond(interaction, { content: '❌ 目前沒有在播放。', ephemeral: true });
-    }
-
-    st.loop = 'off';
-    st.skipLoopOnce = false;
-    cleanup(interaction.guildId);
-
-    return respond(interaction, { content: '⏹ 已停止播放並清空佇列。' });
-}
-
-async function handleNowPlaying(interaction) {
-    const st = getGuildState(interaction.guildId);
-
-    if (!st.current) {
-        return respond(interaction, { content: '📭 目前沒有在播放。', ephemeral: true });
-    }
-
-    const embed = new EmbedBuilder()
-        .setTitle(`${st.paused ? '⏸' : '▶️'} 正在播放`)
-        .setDescription(`**${st.current.title}**`)
-        .setColor(0x5865f2)
-        .addFields(
-            { name: '長度', value: formatDuration(st.current.duration), inline: true },
-            { name: '點播', value: st.current.requestedBy || '未知', inline: true },
-            { name: '循環', value: { off: '關閉', track: '單曲', queue: '整張' }[st.loop], inline: true },
-        );
-
-    if (st.current.thumbnail) {
-        embed.setThumbnail(st.current.thumbnail);
-    }
-
-    return respond(interaction, { embeds: [embed] });
-}
-
-// ── 分派：名稱對不上時直接告訴你可用哪些 ────────────────────
-
-const handlers = {
-    play: handlePlay,
-    queue: handleQueue,
-    skip: handleSkip,
-    pause: handlePause,
-    resume: handleResume,
-    loop: handleLoop,
-    stop: handleStop,
-    nowplaying: handleNowPlaying,
-};
-
-const ALIASES = {
-    p: 'play', add: 'play', song: 'play',
-    q: 'queue', list: 'queue',
-    s: 'skip', next: 'skip',
-    hold: 'pause',
-    unpause: 'resume', continue: 'resume',
-    repeat: 'loop',
-    leave: 'stop', disconnect: 'stop', quit: 'stop',
-    np: 'nowplaying', current: 'nowplaying',
-};
-
-function normalizeSubcommand(raw) {
-    return String(raw || '')
-        .trim()
-        .toLowerCase()
-        .replace(/^handle/, '')
-        .replace(/[\s_-]+/g, '');
-}
-
-function dispatch(subcommand, interaction) {
-    const key = normalizeSubcommand(subcommand);
-    const name = ALIASES[key] || key;
-    const handler = handlers[name];
-
-    if (typeof handler !== 'function') {
-        throw new Error(
-            `MusicSystem 沒有對應「${subcommand}」的處理函式。可用：${Object.keys(handlers).join(', ')}`
+        return reply(
+            interaction,
+            `⏭️ 已略過 **${title}**${hasNext ? '，準備播放下一首。' : '，佇列已空。'}`
         );
     }
 
-    return handler(interaction);
+    async function handlePause(_client, interaction) {
+        const state = guildQueues.get(String(interaction.guildId || ''));
+        if (!interaction.guildId || !interaction.guild) {
+            return reply(interaction, '❌ 音樂控制只能在伺服器中使用。', { ephemeral: true });
+        }
+        if (!state?.current) {
+            return reply(interaction, 'ℹ️ 目前沒有正在播放的歌曲。', { ephemeral: true });
+        }
+        if (state.player.state.status === voiceApi.AudioPlayerStatus?.Paused) {
+            return reply(interaction, 'ℹ️ 歌曲已經暫停。', { ephemeral: true });
+        }
+        if (!state.player.pause()) {
+            return reply(interaction, '❌ 目前無法暫停這首歌曲，請稍後再試。', { ephemeral: true });
+        }
+        return reply(interaction, `⏸️ 已暫停 **${cleanText(state.current.title, 80)}**。`);
+    }
+
+    async function handleResume(_client, interaction) {
+        const state = guildQueues.get(String(interaction.guildId || ''));
+        if (!interaction.guildId || !interaction.guild) {
+            return reply(interaction, '❌ 音樂控制只能在伺服器中使用。', { ephemeral: true });
+        }
+        if (!state?.current) {
+            return reply(interaction, 'ℹ️ 目前沒有暫停中的歌曲。', { ephemeral: true });
+        }
+        if (state.player.state.status !== voiceApi.AudioPlayerStatus?.Paused) {
+            return reply(interaction, 'ℹ️ 歌曲目前沒有暫停。', { ephemeral: true });
+        }
+        if (!state.player.unpause()) {
+            return reply(interaction, '❌ 目前無法恢復播放，請稍後再試。', { ephemeral: true });
+        }
+        return reply(interaction, `▶️ 已恢復播放 **${cleanText(state.current.title, 80)}**。`);
+    }
+
+    async function handleLoop(_client, interaction) {
+        const guildId = String(interaction.guildId || '');
+        const state = guildQueues.get(guildId);
+        if (!guildId || !interaction.guild) {
+            return reply(interaction, '❌ 音樂控制只能在伺服器中使用。', { ephemeral: true });
+        }
+
+        const mode = interaction.options.getString('mode');
+        if (!LOOP_MODES.has(mode)) {
+            return reply(interaction, '❌ 循環模式無效，請選擇關閉、單曲或整個佇列。', { ephemeral: true });
+        }
+        if (!state || (!state.current && !state.queue.length)) {
+            return reply(interaction, 'ℹ️ 目前沒有播放佇列，無法設定循環模式。', { ephemeral: true });
+        }
+
+        state.loopMode = mode;
+        await updateQueueMessage(state);
+        return reply(interaction, `🔁 循環模式已設為 **${LOOP_LABELS[mode]}**。`);
+    }
+
+    function stop(guildId) {
+        const normalizedGuildId = String(guildId || '');
+        const state = guildQueues.get(normalizedGuildId);
+        if (!state) return false;
+        disposeState(normalizedGuildId, state);
+        void updateQueueMessage(state, '播放已停止，佇列已清空。');
+        return true;
+    }
+
+    function handlesCommand(commandName) {
+        return ['play', 'queue', 'skip', 'pause', 'resume', 'loop'].includes(commandName);
+    }
+
+    async function handleInteraction(client, interaction) {
+        switch (interaction.commandName) {
+            case 'play': return handlePlay(client, interaction);
+            case 'queue': return handleQueue(client, interaction);
+            case 'skip': return handleSkip(client, interaction);
+            case 'pause': return handlePause(client, interaction);
+            case 'resume': return handleResume(client, interaction);
+            case 'loop': return handleLoop(client, interaction);
+            default: return false;
+        }
+    }
+
+    return {
+        buildQueueEmbed,
+        formatDuration,
+        getQueueSnapshot,
+        handleInteraction,
+        handleLoop,
+        handlePause,
+        handlePlay,
+        handleQueue,
+        handleResume,
+        handleSkip,
+        handlesCommand,
+        stop,
+    };
 }
+
+const musicSystem = createMusicSystem();
 
 module.exports = {
-    // 標準名稱
-    play: handlePlay,
-    queue: handleQueue,
-    skip: handleSkip,
-    pause: handlePause,
-    resume: handleResume,
-    loop: handleLoop,
-    stop: handleStop,
-    nowplaying: handleNowPlaying,
-
-    // 舊呼叫端相容（這就是原本 is not a function 的來源）
-    handlePlay,
-    handleQueue,
-    handleSkip,
-    handlePause,
-    handleResume,
-    handleLoop,
-    handleStop,
-    handleNowPlaying,
-
-    handlers,
-    dispatch,
-    getState: getGuildState,
-    destroy: cleanup,
+    ...musicSystem,
+    createMusicSystem,
+    formatDuration: musicSystem.formatDuration,
+    MAX_QUEUE_SIZE,
 };

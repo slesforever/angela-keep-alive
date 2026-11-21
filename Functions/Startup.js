@@ -583,8 +583,37 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('play')
-        .setDescription('播放 YouTube 或 SoundCloud 音樂（支援播放清單）')
-        .addStringOption(option => option.setName('musiclink').setDescription('音樂或播放清單連結').setRequired(true)),
+        .setDescription('播放 YouTube 影片或搜尋歌曲')
+        .addStringOption(option => option.setName('musiclink').setDescription('YouTube 影片連結或搜尋關鍵字').setRequired(true)),
+
+    new SlashCommandBuilder()
+        .setName('queue')
+        .setDescription('查看目前歌曲與完整待播順序'),
+
+    new SlashCommandBuilder()
+        .setName('skip')
+        .setDescription('略過目前歌曲'),
+
+    new SlashCommandBuilder()
+        .setName('pause')
+        .setDescription('暫停目前歌曲'),
+
+    new SlashCommandBuilder()
+        .setName('resume')
+        .setDescription('恢復播放目前歌曲'),
+
+    new SlashCommandBuilder()
+        .setName('loop')
+        .setDescription('設定目前播放佇列的循環模式')
+        .addStringOption(option => option
+            .setName('mode')
+            .setDescription('循環模式')
+            .setRequired(true)
+            .addChoices(
+                { name: '關閉', value: 'off' },
+                { name: '單曲循環', value: 'track' },
+                { name: '整個佇列循環', value: 'queue' },
+            )),
 
     new SlashCommandBuilder()
         .setName('leave')
