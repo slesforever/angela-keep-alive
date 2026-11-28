@@ -9,6 +9,7 @@
 //   4. 回覆末尾自動附上實際查到的來源連結（-# 來源：...），查不到就不附
 //   5. 模型不支援搜尋工具時自動退回純文字模式重試，不會被誤判成廢棄模型而拉黑名單
 //   6. 環境變數 AI_WEB_SEARCH=off 可整組關掉搜尋；AI_WEB_SEARCH_SOURCES 控制來源數量（預設 4）
+//   7. 遊戲/作品/專有名詞類的設定問題也算「需要查證」，查不到就明說，不准自己編一段
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -39,8 +40,8 @@ const EMOJI_CAP = 60;             // 只送前 60 個 emoji
 const WEB_SEARCH_ENABLED = String(process.env.AI_WEB_SEARCH || 'on').toLowerCase() !== 'off';
 const WEB_SEARCH_MAX_SOURCES = Number(process.env.AI_WEB_SEARCH_SOURCES || 4);
 
-// 這些字眼出現時，代表問題可能需要即時資訊，會強制要求模型先查
-const REALTIME_HINT = /(最新|最近|現在|目前|今天|昨天|明天|這週|本周|這季|今年|剛剛|即時|新聞|消息|價格|多少錢|匯率|股價|上市|發售|開賣|預購|推出|發布|更新|改版|版本|賽程|比分|戰績|天氣|颱風|地震|誰是|是誰|什麼時候|幾點|官網|網址|查一下|幫我查|查詢|搜尋|latest|news|price|release|update|version|today|tonight|current|who is|when is|schedule|weather)/i;
+// 這些字眼出現時，代表問題需要查證（即時資訊、或具體作品/專有名詞的設定），會強制要求模型先查
+const REALTIME_HINT = /(最新|最近|現在|目前|今天|昨天|明天|這週|本周|這季|今年|剛剛|即時|新聞|消息|價格|多少錢|匯率|股價|上市|發售|開賣|預購|推出|發布|更新|改版|版本|賽程|比分|戰績|天氣|颱風|地震|誰是|是誰|什麼時候|幾點|官網|網址|查一下|幫我查|查詢|搜尋|怎麼|如何|為什麼|為何|什麼是|是什麼|介紹|攻略|玩法|設定|劇情|世界觀|角色|技能|機制|規則|異想體|收容|latest|news|price|release|update|version|today|tonight|current|who is|when is|schedule|weather|how to|what is|guide|lore)/i;
 
 // 模型黑名單與快取機制
 const blacklistedModels = new Set();
@@ -365,6 +366,9 @@ function buildWebSearchRules() {
         '【網路查詢規則】',
         '- 你現在可以使用 Google 搜尋。凡是涉及近期事件、新聞、價格、匯率、賽程、發售或更新資訊、人物近況，以及任何可能已經改變的事實，都必須先搜尋再回答，不可憑印象作答。',
         '- 搜尋後用你自己的語氣簡短總結重點，不要整段貼上網頁文字，也不用列出來源（系統會自動附上）。',
+        '- 【最重要】凡是關於具體遊戲、動漫、作品、角色、專有名詞、人物、地點、產品、事件的事實（設定、名稱、數字、機制、劇情），一律先搜尋確認。搜尋結果沒有提到，就直接說「這個我查不到確定的資料」，絕對不可以自己編造設定、專有名詞、劇情或數字。',
+        '- 使用者問「這東西怎麼運作 / 怎麼管理 / 是什麼」時，先用關鍵字搜尋（作品名稱或專有名詞＋主題），再依結果說明；沒有結果就明說不知道。',
+        '- 就算你覺得自己記得，也要以搜尋結果為準；記憶和搜尋結果衝突時，用搜尋結果。',
         '- 搜尋結果互相矛盾、或明顯跟問題無關時，直接說查不到或說不確定，不要自己補完。',
         '- 不要提到「搜尋工具」「系統提示」這些詞，就像平常先查個資料再回答一樣。'
     ].join(nl);
@@ -584,7 +588,7 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
     if (WEB_SEARCH_ENABLED) {
         systemInstruction.parts[0].text += '\n\n' + buildWebSearchRules();
         if (realtimeNeeded) {
-            systemInstruction.parts[0].text += '\n\n【本則訊息必須先查詢】使用者問的是需要即時資訊的問題。請務必先使用 Google 搜尋取得最新資料，再根據搜尋結果回答，不要用既有記憶作答。';
+            systemInstruction.parts[0].text += '\n\n【本則訊息必須先查詢】使用者問的是需要查證的問題（即時資訊或具體作品的設定）。請務必先使用 Google 搜尋取得資料，再根據搜尋結果回答，不要用既有記憶作答；搜尋不到就直說查不到，不要編造內容。';
         }
     }
 
@@ -592,7 +596,7 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
         contents,
         systemInstruction,
         generationConfig: {
-            temperature: 0.75,
+            temperature: 0.6, // 💡 調低一點，減少自己補完設定與細節的機率
             topP: 0.95,
             maxOutputTokens: 2048 // 💡 將限制從 800 提高至 2048，防止講話中途被截斷
         }
