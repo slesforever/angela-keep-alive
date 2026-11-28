@@ -7,6 +7,7 @@ const path = require('path');
 const { AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
 const { getGuildConfig } = require('./ServerConfigStorage.js');
 const { getLanguage } = require('./LanguageSystem.js');
+const AIContext = require('./AIContext.js');
 
 // ─── 設定 ──────────────────────────────────────────────────────
 const CONFIG_PATH     = path.join(process.cwd(), 'data', 'ai-config.json');
@@ -151,15 +152,14 @@ async function fetchValidModels(apiKey) {
     }
 }
 
-// ─── 雙軌記憶 (個人記憶 + 頻道群聊共享記憶) ─────────────────────────
+// ─── 記憶：個人長期事實 + 頻道/使用者近期對話 + 頻道共享歷史 ─────────
 const histories = new Map();
 const cooldowns = new Map();
 const callTimestamps = [];                       
 const memTimer = new Map();
 const memInFlight = new Set();
+const runUserFactUpdate = AIContext.createKeyedQueue();
 
-const mkShared = (g, channelId) => g + '_' + channelId + '_shared';
-const mkUser = (g, u) => `${g}_${u}`;
 const memFile = k => path.join(MEM_DIR, `${k}.json`);
 
 function loadHistByKey(key) {
@@ -171,19 +171,10 @@ function saveHistByKey(key, arr) {
     catch (e) { console.error(`[AIChat] 寫入記憶 ${key} 失敗:`, e.message); }
 }
 function getHistByKey(key) {
-        if (!histories.has(key)) {
-            let history = loadHistByKey(key);
-            const parts = key.split('_');
-            const legacyPrimaryChannel = parts.length === 3 && parts[2] === 'shared' && getAiChannel(parts[0]) === parts[1];
-            if (!history.length && legacyPrimaryChannel && !fs.existsSync(memFile(key))) {
-                const legacyKey = parts[0] + '_shared';
-                history = loadHistByKey(legacyKey);
-                if (history.length) saveHistByKey(key, history);
-            }
-            histories.set(key, history);
-        }
-        return histories.get(key);
-    }
+    // 舊的伺服器總歷史沒有可靠頻道歸屬，因此保留但不複製進單一頻道。
+    if (!histories.has(key)) histories.set(key, loadHistByKey(key));
+    return histories.get(key);
+}
 
     function pushHistByKey(key, role, text, cap) {
     const h = getHistByKey(key);
@@ -321,12 +312,8 @@ async function restoreGuild(client, g) {
                 continue;
             }
 
-                const prefix = String(g) + '_';
-                const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : '';
-                const pieces = suffix.split('_');
-                const digits = value => value.length > 0 && value.split('').every(ch => ch >= '0' && ch <= '9');
-                const valid = suffix === 'shared' || digits(suffix) || (pieces.length === 2 && digits(pieces[0]) && (pieces[1] === 'shared' || pieces[1] === 'facts'));
-                if (!valid) continue;
+                if (!AIContext.isValidBackupMemoryKey(g, key)) continue;
+                const suffix = key.slice(String(g).length + 1);
                 const targetFile = memFile(key);
                 if (!fs.existsSync(targetFile)) {
                     if (suffix.endsWith('_facts') ? (!data || !Array.isArray(data.facts)) : !Array.isArray(data)) continue;
@@ -356,6 +343,7 @@ function systemInstr(guild, userName, userPersonalHistText, personaId, userFacts
         const emojis = [...guild.emojis.cache.values()].slice(0, EMOJI_CAP).map(e => e.toString());
         const stickers = [...guild.stickers.cache.values()].map(s => s.name);
         const newline = String.fromCharCode(10);
+        const memoryRules = AIContext.buildMemoryBoundaryRules(userName, userId);
 
         if (personaId === 'satono') {
             const L = [
@@ -366,17 +354,15 @@ function systemInstr(guild, userName, userPersonalHistText, personaId, userFacts
                 '   - 深信「努力一定能帶來回報」，即使遇到挫折也會默默咬牙繼續加油。',
                 '   - 常常把「幸運」掛在嘴邊，會認真地為對方祈禱、集氣（例如「幸運女神一定會眷顧你的！」）。',
                 '   - 有點天然呆，偶爾會小聲嘟嚨、自言自語，但很快又打起精神。',
-                '3. 暗號與記憶約定的執行：',
-                '   - 當使用者測試記憶或約定暗號時（例如「記得就回答 9」），你「必須精準回答正確答案」。',
-                '   - 答對時請搭配光鑽的語氣（例如：「這個約定我一直好好記著喔！答案是 9。嘿嘿，我沒有忘記吧？」），絕對不可裝傻或假裝不知道。',
+                '3. 記憶約定：只可使用目前對話者自己的已保存記憶或目前頻道紀錄回答暗號。若記憶不存在或有歧義，坦白說不確定並詢問，不可借用其他人的答案。',
                 '4. 回覆保持簡短具體、情感豐富，適度搭配伺服器 emoji，展現光鑽的溫柔與努力。',
                 '',
                 '【對話環境說明】：',
                 '這是一個多人的群聊頻道，聊天歷史紀錄包含頻道內所有成員的互動對話。',
-                `當前正在跟你對話的使用者是: [${userName}]（Discord ID ${userId}）。`,
-                userPersonalHistText ? `【關於 ${userName} 的個人記憶歷史】：\n${userPersonalHistText}` : '',
-                userFacts.length ? `【此人的長期事實】：\n${userFacts.map(f => '- ' + f).join(newline)}` : '',
-                '請記住任何成員提到的偏好、自訂稱呼（例如「請叫我...」），並在群聊中保持全域連貫性。',
+                '【記憶與資訊可信度】',
+                memoryRules,
+                userPersonalHistText ? `【目前對話者在此頻道的近期對話】：\n${userPersonalHistText}` : '',
+                userFacts.length ? `【目前對話者的長期事實】：\n${userFacts.map(f => '- ' + f).join(newline)}` : '',
                 '',
                 '【伺服器表情符號與貼圖規則】：',
                 '可使用伺服器自訂 emoji，直接輸出原始格式 <:name:id> 或 <a:name:id>。只可用以下清單，不可捏造:'
@@ -400,13 +386,13 @@ function systemInstr(guild, userName, userPersonalHistText, personaId, userFacts
             '- 不知道就說不知道，不要硬掰。',
             '- 不要主動提到自己是 AI 或語言模型。',
             '',
-            '【當前對話者】你現在正在跟 ' + userName + '（Discord ID ' + userId + '）對話。',
-            '【此人的長期事實】',
+            '【記憶與資訊可信度】',
+            memoryRules,
+            '【目前對話者的長期事實】',
             userFacts.length ? userFacts.map(f => '- ' + f).join(newline) : '目前沒有已確認的長期事實。',
-            '這些事實只屬於上面這個 Discord ID。群聊歷史包含多位成員；絕不可把其他人的經歷、偏好、名字或稱呼套用到當前使用者。若不確定，先詢問。',
-            userPersonalHistText ? '【此使用者近期個人對話】' + newline + userPersonalHistText : '',
+            userPersonalHistText ? '【目前對話者在此頻道的近期對話】' + newline + userPersonalHistText : '',
             '',
-            '【群聊環境】頻道歷史可能包含其他成員的對話。你可以理解脈絡，但不能把他人資訊當成當前使用者的個人資料。',
+            '【群聊環境】頻道歷史包含具名的多位成員。可以理解對話脈絡，但不得將他人的資訊當成目前對話者的個人資料；先前 AI 的回答也不是已驗證來源。',
             '',
             '【伺服器表情符號與貼圖規則】',
             '可使用伺服器自訂 emoji，直接輸出原始格式 <:name:id> 或 <a:name:id>。只可用以下清單，不可捏造:'
@@ -450,16 +436,21 @@ function likelyContainsPersonalFacts(text) {
         return /(i am|i'm|my|i like|i love|i prefer|i have|i work|i study|i live|i dislike|i hate)/i.test(text) || /(我(是|叫|喜歡|喜欢|偏好|有|正在|住在|討厭|不喜歡|不喜欢|想|在)|我的)/u.test(text);
     }
     function loadUserFacts(guildId, userId) {
-        const data = readJson(memFile(guildId + '_' + userId + '_facts'), {});
+        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
+        const data = readJson(memFile(fileKey), {});
         return { facts: Array.isArray(data.facts) ? data.facts.filter(f => typeof f === 'string').slice(0, 30) : [], updatedAt: data.updatedAt || null };
     }
-    async function updateLongTermFacts(text, guildId, userId, userName, client) {
+    function updateLongTermFacts(text, guildId, userId, userName, client) {
+        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
+        return runUserFactUpdate(fileKey, () => updateLongTermFactsNow(text, guildId, userId, userName, client));
+    }
+    async function updateLongTermFactsNow(text, guildId, userId, userName, client) {
         if (!likelyContainsPersonalFacts(text)) return false;
         const apiKey = (process.env.GEMINI_API_KEY || '').trim();
         if (!apiKey || !canCall()) return false;
         const models = await fetchValidModels(apiKey);
         if (!models.length) return false;
-        const fileKey = guildId + '_' + userId + '_facts';
+        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
         const current = loadUserFacts(guildId, userId).facts;
         const newline = String.fromCharCode(10);
         const prompt = [
@@ -499,14 +490,16 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
     const modelsToTry = await fetchValidModels(apiKey);
     if (!modelsToTry.length) throw new Error('目前沒有任何可用的 Gemini 模型，請檢查 API Key 權限。');
 
-    const sharedKey = mkShared(g, channelId);
-    const userKey = mkUser(g, userId);
+    const memoryKeys = AIContext.createMemoryKeys(g, channelId, userId);
+    const sharedKey = memoryKeys.shared;
+    // 舊的 guild_user 對話檔可能混有多個頻道，只保留作備份，不載入為近期上下文。
+    const userKey = memoryKeys.personalHistory;
 
     const userHist = sanitizeHistory(getHistByKey(userKey));
-    const userPersonalText = userHist.map(h => `${h.role === 'user' ? '他說' : '你回'}: ${h.parts[0]?.text || ''}`).join('\n');
+    const userPersonalText = AIContext.formatPersonalHistory(userHist, userName, userId);
 
     const rawContent = prompt || '（傳送了一張圖片，請描述並回應）';
-    const userText = `[${userName}]:${rawContent}`;
+    const userText = AIContext.formatSharedUserMessage(userName, userId, rawContent);
 
     const parts = [{ text: userText }];
 
