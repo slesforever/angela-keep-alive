@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
+const { AttachmentBuilder } = require('discord.js');
 const { getGuildConfig } = require('./ServerConfigStorage.js');
 const { getLanguage } = require('./LanguageSystem.js');
 const AIContext = require('./AIContext.js');
@@ -79,7 +79,10 @@ function saveCfgAndBackup(g) { saveCfg(); saveAiChannels(); if (_client && getMe
     }
     function getChannelPersona(g, channelId) {
         if (cfg[g]?.channels?.[channelId] && PERSONAS[aiChannels[channelId]]) return aiChannels[channelId];
-        return getAiChannel(g) === channelId ? (PERSONAS[aiChannels[channelId]] ? aiChannels[channelId] : 'default') : null;
+        if (getAiChannel(g) !== channelId) return null;
+        if (PERSONAS[aiChannels[channelId]]) return aiChannels[channelId];
+        const configuredPersona = getGuildConfig(g)?.aiPersona;
+        return PERSONAS[configuredPersona] ? configuredPersona : 'default';
     }
     function getPersonaLabel(persona) { return (PERSONAS[persona] || PERSONAS.default).name; }
     function setMemoryChannel(g, c) { cfg[g] = cfg[g] || {}; c ? cfg[g].memory = c : delete cfg[g].memory; saveCfgAndBackup(g); }
@@ -612,36 +615,6 @@ function init(client) {
     client.on('messageCreate', async (msg) => {
         if (msg.author.bot || !msg.guild) return;
 
-        const rawCommand = msg.content ? msg.content.trim() : '';
-        const isAdmin = msg.member?.permissions?.has(PermissionFlagsBits.Administrator);
-
-        const personaTokens = rawCommand.toLowerCase().trim().split(' ').filter(Boolean);
-            const persona = personaTokens[1];
-            if (isAdmin && personaTokens.length === 2 && personaTokens[0] === '!!aipersona' && PERSONAS[persona]) {
-                setAiChannel(msg.guild.id, msg.channel.id, persona);
-                return msg.reply('✅ 此頻道 AI 人格已切換為 ' + getPersonaLabel(persona) + '。').catch(() => {});
-            }
-
-            if (isAdmin && /^(!!setaichannel|!!setaimemory|!!aioff)$/i.test(rawCommand)) {
-            const cmd = rawCommand.toLowerCase();
-            if (cmd === '!!setaichannel') {
-                setAiChannel(msg.guild.id, msg.channel.id);
-                console.log(`[AIChat] 伺服器 ${msg.guild.id} 綁定 AI 頻道: ${msg.channel.id}`);
-                return msg.reply(`✅ 此頻道已設為 AI 自動回覆頻道。在此頻道發言 Angela 就會回覆。`).catch(() => {});
-            }
-            if (cmd === '!!setaimemory') {
-                setMemoryChannel(msg.guild.id, msg.channel.id);
-                console.log(`[AIChat] 伺服器 ${msg.guild.id} 綁定記憶頻道: ${msg.channel.id}`);
-                return msg.reply(`✅ 此頻道已設為 AI 記憶庫頻道。對話記憶會自動備份成 txt。`).catch(() => {});
-            }
-            if (cmd === '!!aioff') {
-                setAiChannel(msg.guild.id, null);
-                setMemoryChannel(msg.guild.id, null);
-                console.log(`[AIChat] 伺服器 ${msg.guild.id} 已關閉 AI 功能`);
-                return msg.reply(`✅ 已關閉此伺服器的 AI 回覆與記憶庫。`).catch(() => {});
-            }
-        }
-
         const personaId = getChannelPersona(msg.guild.id, msg.channelId);
         if (!personaId) return;
 
@@ -706,4 +679,4 @@ function init(client) {
     console.log('[AIChat] 獨立系統已載入 (防覆蓋雙軌記憶 + 個人 + 群聊共享 + 動態 ListModels)');
 }
 
-module.exports = { init, getAiChannel, getChannelPersona, getPersonaLabel, setAiChannel, getMemoryChannel, restoreAll };
+module.exports = { init, getAiChannel, getChannelPersona, getPersonaLabel, setAiChannel, setMemoryChannel, getMemoryChannel, restoreAll };

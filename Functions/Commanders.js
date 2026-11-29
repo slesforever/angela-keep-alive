@@ -11,7 +11,6 @@ const PartySystem     = require('./GameSystem/PartySystem.js');
 const BattleSystem    = require('./GameSystem/BattleSystem.js');
 const { handleGamble, handleSc, giveStarCoins } = require('./GameSystem/GamblingSystem.js');
 const { handleRank, handleLeaderboard, handleMonthlyLeaderboard, addXp, setLevelChannel } = require('./GameSystem/LevelSystem.js');
-const { getLanguage, setLanguage, languageName } = require('./GameSystem/LanguageSystem.js');
 const { broadcastAnnouncement, setAnnounceChannel } = require('./GameSystem/AnnounceSystem.js');
 const { handleGiveAllPlayers, handleGiveSinglePlayer } = require('./GameSystem/GiveAwaySystem.js');
 const { checkSteamUpdates, checkTwitterUpdates, checkYouTubeUpdates } = require('./LimbusNewscheck.js');
@@ -168,11 +167,6 @@ async function handleSlashCommands(client, interaction) {
         }
         if (commandName === 'gamble') {
             return handleGamble(client, interaction);
-        }
-
-        if (commandName === 'language') {
-            const language = setLanguage(uid, interaction.options.getString('language'));
-            return interaction.reply({ content: language === 'en' ? '✅ Language set to English.' : '✅ 語言已設定為繁體中文。', ephemeral: true });
         }
 
         // ─── 娛樂：男同/女同指數 ─────────────────────────────────
@@ -437,7 +431,8 @@ async function sendHelp(interaction) {
             { name: '👀 伺服器近況',          value: '`/whatsup` — 看看伺服器現在在聊什麼、誰在語音' },
             { name: '🔊 音樂與語音',         value: '`/play` ｜ `/queue` ｜ `/skip` ｜ `/pause` ｜ `/resume` ｜ `/loop`\n`/join` ｜ `/leave` ｜ `/status`' },
             { name: '🏆 成就與任務', value: '`/achievements` ｜ `/dailyquest`' },
-            { name: '📰 社群檢測 (伺服器管理員)', value: '`/steam` ｜ `/tweet` ｜ `/youtube`\n`/setchannel` — 統一設定所有通知/功能頻道' },
+            { name: '⚙️ 設定', value: '`/settings` — 個人語言偏好\n`/serversettings` — 管理員設定伺服器頻道與 AI' },
+            { name: '📰 社群檢測 (伺服器管理員)', value: '`/steam` ｜ `/tweet` ｜ `/youtube`' },
             { name: '🛒 商城與抽獎', value: '`/shop` ｜ `/giveaway-create` ｜ `/giveaway-end`' },
             { name: '👑 最高主管特權 (Sles 專屬)', value: '`/givelightseeds` ｜ `/givefragments` ｜ `/givescrolls`\n`/givethreads` ｜ `/updaterewards` ｜ `/updatebuff`\n`/announce` — 全伺服器公告' }
         )

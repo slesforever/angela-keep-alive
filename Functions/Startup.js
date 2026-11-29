@@ -152,6 +152,8 @@ const {
 const ShopSystem = require('./GameSystem/ShopSystem.js');
 const GiveawaySystem = require('./GameSystem/GiveawayEventSystem.js');
 const AIChatSystem = require('./GameSystem/AIChatSystem.js');
+const SettingsPanelSystem = require('./GameSystem/SettingsPanelSystem.js');
+const SettingsPanelPolicy = require('./GameSystem/SettingsPanelPolicy.js');
 const ProfileSystem = require('./GameSystem/ProfileSystem.js');
 const CheckInSystem = require('./GameSystem/CheckInSystem.js');
 const WatchdogSystem = require('./GameSystem/WatchdogSystem.js');
@@ -190,10 +192,7 @@ const {
 );
 
 const {
-    setTranslationOutput,
     setTranslationConfig,
-    toggleTranslationSource,
-    getTranslationConfig,
     handleTranslationMessage
 } = require(
     './GameSystem/TranslationSystem.js'
@@ -214,9 +213,7 @@ const {
 
 const {
     getGuildConfig,
-    saveGuildConfigToDiscord,
-    restoreAllGuildConfigs,
-    setStorageChannel
+    restoreAllGuildConfigs
 } = require(
     './GameSystem/ServerConfigStorage.js'
 );
@@ -413,29 +410,13 @@ const allSlashCommands = [
         ),
 
     new SlashCommandBuilder()
-        .setName('language')
-        .setDescription(
-            '選擇指令顯示語言'
-        )
-        .addStringOption(
-            opt =>
-                opt
-                    .setName('language')
-                    .setDescription(
-                        '語言'
-                    )
-                    .setRequired(true)
-                    .addChoices(
-                        {
-                            name: '繁體中文',
-                            value: 'zh'
-                        },
-                        {
-                            name: 'English',
-                            value: 'en'
-                        }
-                    )
-        ),
+        .setName('settings')
+        .setDescription('Open your personal settings'),
+
+    new SlashCommandBuilder()
+        .setName('serversettings')
+        .setDescription('Open administrator-only server settings')
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
     // ─────────────────────────────────────
     // Starcoins
@@ -665,120 +646,6 @@ const allSlashCommands = [
     // ─────────────────────────────────────
     // 伺服器管理員
     // ─────────────────────────────────────
-
-    new SlashCommandBuilder()
-        .setName('setchannel')
-        .setDescription(
-            '伺服器管理員 設定 Angela 系統各項通知頻道'
-        )
-        .setDefaultMemberPermissions(
-            PermissionFlagsBits.Administrator
-        )
-        .addStringOption(
-            option =>
-                option
-                    .setName('type')
-                    .setDescription(
-                        '請選擇要設定的頻道類型'
-                    )
-                    .setRequired(true)
-                    .addChoices(
-                        {
-                            name: '🟢 系統上線通知頻道',
-                            value: 'notify'
-                        },
-                        {
-                            name: '📢 Rate Up 抽卡公告頻道',
-                            value: 'rateup'
-                        },
-                        {
-                            name: '📰 新聞與社群動態頻道',
-                            value: 'news'
-                        },
-                        {
-                            name: '⬆️ 升級公告頻道',
-                            value: 'level'
-                        },
-                        {
-                            name: '📣 Sles 公告接收頻道',
-                            value: 'announce'
-                        },
-                        {
-                            name: '⭐ 星星榜頻道',
-                            value: 'starboard'
-                        },
-                        {
-                            name: '📚 紀錄頻道',
-                            value: 'audit'
-                        },
-                        {
-                            name: '🌐 翻譯輸出頻道',
-                            value: 'translate-output'
-                        },
-                        {
-                            name: '🌐 切換翻譯來源頻道',
-                            value: 'translate-source'
-                        },
-                        { name: '🤖 AI 自動回覆頻道', value: 'ai' },
-                        { name: '🧠 AI 記憶庫頻道', value: 'ai-memory' }
-                    )
-        )
-        .addChannelOption(
-            option =>
-                option
-                    .setName('target_channel')
-                    .setDescription(
-                        '選擇目標文字頻道'
-                    )
-                    .addChannelTypes(
-                        ChannelType.GuildText
-                    )
-                    .setRequired(true)
-        ),
-
-    new SlashCommandBuilder()
-            .setName('setaichannel')
-            .setDescription('將 AI 人格綁定至一個文字頻道')
-            .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-            .addStringOption(o => o.setName('persona').setDescription('此頻道使用的人格').setRequired(true).addChoices(
-                { name: 'Angela — 冷靜的圖書館 AI 主管', value: 'default' },
-                { name: '安潔菈 — 傲嬌但關心人', value: 'tsundere' },
-                { name: '博士 — 博學詳盡', value: 'scholar' },
-                { name: '小安 — 輕鬆像朋友', value: 'buddy' }
-            ))
-            .addChannelOption(o => o.setName('channel').setDescription('目標頻道（不選則使用目前頻道）').addChannelTypes(ChannelType.GuildText)),
-
-        new SlashCommandBuilder()
-            .setName('setstoragechannel')
-        .setDescription(
-            '伺服器管理員 設定 Angela 設定資料的永久儲存頻道'
-        )
-        .setDefaultMemberPermissions(
-            PermissionFlagsBits.Administrator
-        )
-        .addChannelOption(
-            option =>
-                option
-                    .setName(
-                        'target_channel'
-                    )
-                    .setDescription(
-                        '選擇一個只有管理員與 Angela 可見的文字頻道'
-                    )
-                    .addChannelTypes(
-                        ChannelType.GuildText
-                    )
-                    .setRequired(true)
-        ),
-
-    new SlashCommandBuilder()
-        .setName('serverconfig')
-        .setDescription(
-            '伺服器管理員 查看 Angela 目前儲存的頻道設定'
-        )
-        .setDefaultMemberPermissions(
-            PermissionFlagsBits.Administrator
-        ),
 
      new SlashCommandBuilder()
         .setName('leaderboard')
@@ -1365,6 +1232,7 @@ client.on(
         if (interaction.isButton() && interaction.customId.startsWith('divorce:')) { localizeInteraction(interaction); return MarriageSystem.handleDivorceButton(client, interaction); }
             if (interaction.isButton() && interaction.customId.startsWith('claim_achievements:')) { localizeInteraction(interaction); return require('./GameSystem/AchievementSystem.js').handleClaim(client, interaction, interaction.customId.slice('claim_achievements:'.length)); }
             if (interaction.isButton() && interaction.customId.startsWith('claim_quests:')) { localizeInteraction(interaction); return require('./GameSystem/DailyQuestSystem.js').handleClaim(client, interaction, interaction.customId.slice('claim_quests:'.length)); }
+        if (await SettingsPanelSystem.handleComponent(client, interaction, { read: getConfig, save: saveConfig })) return;
 
         if (
             !interaction.isChatInputCommand()
@@ -1375,6 +1243,13 @@ client.on(
         localizeInteraction(
             interaction
         );
+
+        if (interaction.commandName === 'settings') {
+            return SettingsPanelSystem.openPersonal(interaction);
+        }
+        if (interaction.commandName === 'serversettings') {
+            return SettingsPanelSystem.openServer(client, interaction, { read: getConfig, save: saveConfig });
+        }
 
         // ═════════════════════════════════════
         // /announce
@@ -1439,576 +1314,12 @@ client.on(
         }
 
         // ═════════════════════════════════════
-        // /setstoragechannel
-        // ═════════════════════════════════════
-
-        if (
-            interaction.commandName ===
-            'setstoragechannel'
-        ) {
-
-            const isGuildAdmin =
-                interaction.memberPermissions?.has(
-                    PermissionFlagsBits.Administrator
-                );
-
-            if (!isGuildAdmin) {
-                return interaction.reply({
-                    content:
-                        '❌ 此指令僅限伺服器管理員使用。',
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            const targetChannel =
-                interaction.options.getChannel(
-                    'target_channel'
-                );
-
-            const saved =
-                await setStorageChannel(
-                    client,
-                    interaction.guild,
-                    targetChannel.id
-                );
-
-            if (!saved) {
-                return interaction.reply({
-                    content:
-                        '❌ 設定頻道失敗。請確認 Angela 能查看、讀取歷史訊息、發送訊息與嵌入連結。',
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // 第一次啟用 Discord Storage 時
-            // 把舊設定搬進去
-            // ─────────────────────────────
-
-            const legacy =
-                getConfig();
-
-            const {
-                getLevelChannel
-            } = require(
-                './GameSystem/LevelSystem.js'
-            );
-
-            const {
-                getAnnounceConfig
-            } = require(
-                './GameSystem/AnnounceSystem.js'
-            );
-
-            const {
-                getStarboardChannel
-            } = require(
-                './GameSystem/StarboardSystem.js'
-            );
-
-            const {
-                getAuditChannel
-            } = require(
-                './GameSystem/AuditSystem.js'
-            );
-
-            const translation =
-                getTranslationConfig(
-                    interaction.guild.id
-                );
-
-            const legacyPatch = {
-                notifyChannelId:
-                    legacy.notifyChannelId || '',
-
-                rateUpChannelId:
-                    legacy.rateUpChannelId || '',
-
-                newsChannelId:
-                    legacy.newsChannelId || '',
-
-                levelChannelId:
-                    getLevelChannel(
-                        interaction.guild.id
-                    ) || '',
-
-                announceChannelId:
-                    getAnnounceConfig()[
-                        interaction.guild.id
-                    ] || '',
-
-                starboardChannelId:
-                    getStarboardChannel(
-                        interaction.guild.id
-                    ) || '',
-
-                auditChannelId:
-                    getAuditChannel(
-                        interaction.guild.id
-                    ) || '',
-
-                translationOutputChannelId:
-                    translation.output || '',
-
-                translationSourceChannelIds:
-                    translation.sources || []
-            };
-
-            await saveGuildConfigToDiscord(
-                client,
-                interaction.guild.id,
-                legacyPatch
-            );
-
-            return interaction.reply({
-                content:
-                    `✅ 設定儲存頻道為 ${targetChannel}。\n` +
-                    '之後頻道設定會寫入 Discord，重啟後會自動恢復。',
-                flags:
-                    MessageFlags.Ephemeral
-            });
-        }
-
-        // ═════════════════════════════════════
-        // /serverconfig
-        // ═════════════════════════════════════
-
-        if (
-            interaction.commandName ===
-            'serverconfig'
-        ) {
-
-            const config =
-                getGuildConfig(
-                    interaction.guild?.id
-                );
-
-            const channel =
-                id =>
-                    id
-                        ? `<#${id}>`
-                        : '未設定';
-
-            const sourceChannels =
-                config
-                    .translationSourceChannelIds
-                    .length
-                    ? config
-                        .translationSourceChannelIds
-                        .map(
-                            id =>
-                                `<#${id}>`
-                        )
-                        .join(', ')
-                    : '未設定';
-
-            return interaction.reply({
-                content: [
-                    '**Angela 伺服器頻道設定**',
-                    `儲存頻道：${channel(config.storageChannelId)}`,
-                    `系統上線：${channel(config.notifyChannelId)}`,
-                    `Rate Up 公告：${channel(config.rateUpChannelId)}`,
-                    `新聞動態：${channel(config.newsChannelId)}`,
-                    `升級公告：${channel(config.levelChannelId)}`,
-                    `Sles 公告：${channel(config.announceChannelId)}`,
-                    `星星榜：${channel(config.starboardChannelId)}`,
-                    `紀錄：${channel(config.auditChannelId)}`,
-                    `翻譯輸出：${channel(config.translationOutputChannelId)}`,
-                    `翻譯來源：${sourceChannels}`,
-                    `AI 回覆：${channel(config.aiChannelId)}`,
-                    `AI 記憶庫：${channel(config.aiMemoryChannelId)}`
-                ].join('\n'),
-
-                flags:
-                    MessageFlags.Ephemeral
-            });
-        }
-
-        if (interaction.commandName === 'setaichannel') {
-                if (!interaction.guild || !interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
-                    return interaction.reply({ content: '此指令僅限伺服器管理員使用。', flags: MessageFlags.Ephemeral });
-                }
-                const channel = interaction.options.getChannel('channel') || interaction.channel;
-                if (!channel || channel.type !== ChannelType.GuildText) {
-                    return interaction.reply({ content: '請在伺服器文字頻道執行，或選擇文字頻道。', flags: MessageFlags.Ephemeral });
-                }
-                const persona = interaction.options.getString('persona');
-                AIChatSystem.setAiChannel(interaction.guild.id, channel.id, persona);
-                const patch = { aiChannelId: channel.id };
-                saveConfig(patch);
-                const persisted = await saveGuildConfigToDiscord(client, interaction.guild.id, patch);
-                return interaction.reply({ content: '已將 ' + channel + ' 設為 ' + AIChatSystem.getPersonaLabel(persona) + ' AI 頻道。' + (persisted ? '' : '（提醒：尚未設定 Discord 儲存頻道。）'), flags: MessageFlags.Ephemeral });
-            }
-
-            // ═════════════════════════════════════
-            // /setchannel
-        // ═════════════════════════════════════
-
-        if (
-            interaction.commandName ===
-            'setchannel'
-        ) {
-
-            const isGuildAdmin =
-                interaction.memberPermissions?.has(
-                    PermissionFlagsBits.Administrator
-                );
-
-            if (!isGuildAdmin) {
-                return interaction.reply({
-                    content:
-                        '❌ 此指令僅限伺服器管理員使用。',
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            const type =
-                interaction.options.getString(
-                    'type'
-                );
-
-            const targetChannel =
-                interaction.options.getChannel(
-                    'target_channel'
-                );
-
-            const configTypeMap = {
-
-                notify: {
-                    key:
-                        'notifyChannelId',
-                    label:
-                        '系統上線通知頻道'
-                },
-
-                rateup: {
-                    key:
-                        'rateUpChannelId',
-                    label:
-                        'Rate Up 公告頻道'
-                },
-
-                news: {
-                    key: 'newsChannelId', label: '新聞與社群動態頻道'
-                },
-                ai: { key: 'aiChannelId', label: 'AI 自動回覆頻道' },
-                'ai-memory': { key: 'aiMemoryChannelId', label: 'AI 記憶庫頻道' }
-            };
-
-            // ─────────────────────────────
-            // notify / rateup / news
-            // ─────────────────────────────
-
-            if (
-                configTypeMap[type]
-            ) {
-
-                    if (type === 'ai') {
-                        AIChatSystem.setAiChannel(interaction.guild.id, targetChannel.id, 'default');
-                    }
-
-                const patch = {
-                    [configTypeMap[type].key]:
-                        targetChannel.id
-                };
-
-                // 原本本機 config
-                saveConfig(
-                    patch
-                );
-
-                // Newscheck notify 同步
-                if (
-                    configTypeMap[type].key ===
-                    'notifyChannelId'
-                ) {
-                    setNotifyChannel(
-                        targetChannel.id
-                    );
-                }
-
-                // Discord 永久設定
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        patch
-                    );
-
-                return interaction.reply({
-                    content:
-                        `「主管，${configTypeMap[type].label}已重定向至 ${targetChannel}。」` +
-                        (
-                            persisted
-                                ? ''
-                                : '（提醒：尚未設定 Discord 儲存頻道，請先使用 /setstoragechannel。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Level
-            // ─────────────────────────────
-
-            const {
-                setLevelChannel:
-                    _setLvCh
-            } = require(
-                './GameSystem/LevelSystem.js'
-            );
-
-            const {
-                setAnnounceChannel:
-                    _setAnnCh
-            } = require(
-                './GameSystem/AnnounceSystem.js'
-            );
-
-            if (
-                type === 'level'
-            ) {
-
-                _setLvCh(
-                    interaction.guild.id,
-                    targetChannel.id
-                );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            levelChannelId:
-                                targetChannel.id
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ 升級公告頻道已設定至 ${targetChannel}。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Announce
-            // ─────────────────────────────
-
-            if (
-                type === 'announce'
-            ) {
-
-                _setAnnCh(
-                    interaction.guild.id,
-                    targetChannel.id
-                );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            announceChannelId:
-                                targetChannel.id
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ Sles 公告接收頻道已設定至 ${targetChannel}。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Starboard
-            // ─────────────────────────────
-
-            if (
-                type === 'starboard'
-            ) {
-
-                _setStarboard(
-                    interaction.guild.id,
-                    targetChannel.id
-                );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            starboardChannelId:
-                                targetChannel.id
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ 星星榜頻道已設定至 ${targetChannel}。達到 3 顆 ⭐ 的訊息將自動轉發。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Audit
-            // ─────────────────────────────
-
-            if (
-                type === 'audit'
-            ) {
-
-                setAuditChannel(
-                    interaction.guild.id,
-                    targetChannel.id
-                );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            auditChannelId:
-                                targetChannel.id
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ 紀錄頻道已設定至 ${targetChannel}。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Translation Output
-            // ─────────────────────────────
-
-            if (
-                type ===
-                'translate-output'
-            ) {
-
-                setTranslationOutput(
-                    interaction.guild.id,
-                    targetChannel.id
-                );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            translationOutputChannelId:
-                                targetChannel.id
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ 翻譯輸出頻道已設定為 ${targetChannel}。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-
-            // ─────────────────────────────
-            // Translation Source
-            // ─────────────────────────────
-
-            if (
-                type ===
-                'translate-source'
-            ) {
-
-                const enabled =
-                    toggleTranslationSource(
-                        interaction.guild.id,
-                        targetChannel.id
-                    );
-
-                const translationConfig =
-                    getTranslationConfig(
-                        interaction.guild.id
-                    );
-
-                const persisted =
-                    await saveGuildConfigToDiscord(
-                        client,
-                        interaction.guild.id,
-                        {
-                            translationSourceChannelIds:
-                                translationConfig.sources
-                        }
-                    );
-
-                return interaction.reply({
-                    content:
-                        `✅ 已${enabled ? '加入' : '移除'}翻譯來源頻道：${targetChannel}。` +
-                        (
-                            persisted
-                                ? ''
-                                : '（請先使用 /setstoragechannel 才能跨重啟保存。）'
-                        ),
-
-                    flags:
-                        MessageFlags.Ephemeral
-                });
-            }
-        }
-
-        // ═════════════════════════════════════
         // 其他指令
         // ═════════════════════════════════════
 
         try {
 
             const adminCommands = [
-                'setchannel',
-                'setstoragechannel',
-                'serverconfig',
-                'setlevelchannel',
-                'setannouncechannel',
                 'givelightseeds',
                 'givestarcoins',
                 'takelightseeds',
@@ -2379,10 +1690,9 @@ client.on(
 // Client Ready
 // ─────────────────────────────────────────────
 
-const LEGACY_SLASH_COMMAND_NAMES = new Set([
-    'setaimemory',
-    'aioff'
-]);
+const LEGACY_SLASH_COMMAND_NAMES = new Set(
+    SettingsPanelPolicy.RETIRED_SETTING_COMMANDS
+);
 
 async function removeLegacySlashCommands(commandManager, scopeName) {
     const registered = await commandManager.fetch();
@@ -2399,7 +1709,7 @@ async function removeLegacySlashCommands(commandManager, scopeName) {
 
     if (removed > 0) {
         console.log(
-            `[Commands] 已移除 ${scopeName} 舊 AI 指令：${removed} 個`
+            `[Commands] 已移除 ${scopeName} 舊設定指令：${removed} 個`
         );
     }
 }

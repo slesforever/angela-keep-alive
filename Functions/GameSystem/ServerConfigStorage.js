@@ -6,7 +6,7 @@
 //
 // 儲存資料不是玩家資料。
 // 每個 Guild 各自一份設定。
-// 儲存頻道可由伺服器管理員使用 /setstoragechannel 設定。
+// 儲存頻道可由伺服器管理員在 /serversettings 設定。
 
 'use strict';
 
@@ -44,11 +44,12 @@ function loadKnownStorageChannels() {
 }
 
 function rememberStorageChannel(guildId, channelId) {
-    if (!guildId || !channelId) return;
+    if (!guildId) return;
 
     try {
         const known = loadKnownStorageChannels();
-        known[String(guildId)] = String(channelId);
+        if (channelId) known[String(guildId)] = String(channelId);
+        else delete known[String(guildId)];
         fs.mkdirSync(path.dirname(KNOWN_STORAGE_PATH), { recursive: true });
         fs.writeFileSync(KNOWN_STORAGE_PATH, JSON.stringify(known, null, 2), 'utf8');
     } catch (err) {
@@ -542,7 +543,8 @@ async function restoreGuildConfig(
 async function setStorageChannel(
     client,
     guild,
-    channelId
+    channelId,
+    settingsPatch = {}
 ) {
     if (!client || !guild || !channelId) {
         return false;
@@ -557,68 +559,60 @@ async function setStorageChannel(
         return false;
     }
 
-    // 更新記憶體
-    const config =
-        getGuildConfig(
-            guild.id
-        );
+    const me =
+        guild.members.me ||
+        await guild.members
+            .fetch(client.user.id)
+            .catch(() => null);
 
-    config.storageChannelId =
-        String(channelId);
-
-    rememberStorageChannel(guild.id, channelId);
-    setGuildConfig(
-        guild.id,
-        config
-    );
-
-    // ─────────────────────────────────────
-    // 嘗試將頻道變成「只有管理員可以看」
-    //
-    // Administrator 會繞過 @everyone deny。
-    // Bot 自己會被明確允許。
-    // ─────────────────────────────────────
+    if (!me || !channel.permissionsFor(me)?.has(PermissionFlagsBits.ManageRoles)) {
+        console.warn('[ServerConfig] Bot needs Manage Roles permission to secure the settings channel.');
+        return false;
+    }
 
     try {
+        // Grant the bot access first so a failed @everyone update cannot lock it out.
+        await channel.permissionOverwrites.edit(
+            me,
+            {
+                ViewChannel: true,
+                SendMessages: true,
+                ReadMessageHistory: true,
+                EmbedLinks: true,
+                ManageMessages: true
+            }
+        );
+
         await channel.permissionOverwrites.edit(
             guild.roles.everyone,
             {
                 ViewChannel: false
             }
         );
-
-        const me =
-            guild.members.me ||
-            await guild.members
-                .fetch(client.user.id)
-                .catch(() => null);
-
-        if (me) {
-            await channel.permissionOverwrites.edit(
-                me,
-                {
-                    ViewChannel: true,
-                    SendMessages: true,
-                    ReadMessageHistory: true,
-                    EmbedLinks: true,
-                    ManageMessages: true
-                }
-            );
-        }
-
     } catch (err) {
-        console.warn(
-            `[ServerConfig] 無法自動設定儲存頻道權限:`,
-            err.message
-        );
+        console.warn('[ServerConfig] Could not secure settings channel permissions:', err.message);
+        return false;
     }
 
-    // 先保存一份目前設定
-    return saveGuildConfigToDiscord(
+    const previousConfig = getGuildConfig(guild.id);
+    const config = normalizeConfig({
+        ...previousConfig,
+        ...(settingsPatch && typeof settingsPatch === 'object' ? settingsPatch : {}),
+        storageChannelId: String(channelId)
+    });
+    setGuildConfig(guild.id, config);
+
+    const saved = await saveGuildConfigToDiscord(
         client,
         guild.id,
         config
     );
+    if (!saved) {
+        setGuildConfig(guild.id, previousConfig);
+        rememberStorageChannel(guild.id, previousConfig.storageChannelId || '');
+        return false;
+    }
+    return true;
 }
 
 async function discoverStorageChannel(client, guild) {
@@ -717,7 +711,7 @@ async function restoreAllGuildConfigs(
 //
 // 完整真正「完全無本機資料」時，Discord 本身
 // 無法在沒有任何入口資訊的情況下知道哪個頻道
-// 是 storage，所以 /setstoragechannel 第一次
+// 是 storage，所以 /serversettings 第一次
 // 還是需要設定一次。
 // ─────────────────────────────────────────────
 
