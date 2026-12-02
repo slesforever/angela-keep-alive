@@ -13,6 +13,14 @@
 //   9. 移除已停用的 X 直抓解析程式碼
 //  10. lastFetchedId 一律取最大 snowflake，避免排序不一致造成漏抓
 //  11. 縮短延遲：Steam/YouTube 60s、Twitter 180s，快取與節點冷卻同步調短
+//  12. 一次補多則時不再漏訊息：送出成功才推進 lastFetchedId，失敗的下一輪自動補送
+//  13. 單則失敗不再中斷整批，訊息之間加入間隔並自動重試一次
+//  14. Steam 附件過大時退回純文字公告，避免整則被丟棄；去重清單容量 20 → 200
+//  15. 狀態檔遺失時先從通知頻道歷史還原進度，不再直接建立新基準把停機期間的新聞吞掉
+//  16. 加入看門狗：某來源超過 3 個週期沒成功取得資料就強制重試並警告
+//  17. client 被 Watchdog 重生後會自動接回，不再抱著已銷毀的 client 無聲停擺
+//  18. Steam 找不到上次識別碼時自動放大到 50 則，補回較長時間的缺口
+//  19. 啟動時會記錄「距上次進度幾分鐘」，方便判斷這次補發的範圍
 //
 // 可直接覆蓋 Functions/LimbusNewscheck.js
 
@@ -52,6 +60,10 @@ const MAX_VIDEO_BYTES = 24 * 1024 * 1024;
 
 const STEAM_CLAN_IMAGE_BASE = 'https://steamcdn-a.akamaihd.net/steamcommunity/public/images/clans/';
 
+// 一次補很多則時，訊息之間留一點間隔，避免撞到 Discord 的頻道速率限制
+const SEND_GAP_MS = Number(process.env.NEWS_SEND_GAP_MS || 1200);
+const SEND_RETRY_DELAY_MS = Number(process.env.NEWS_SEND_RETRY_DELAY_MS || 4000);
+
 const YOUTUBE_HANDLE = (process.env.YOUTUBE_HANDLE || 'ProjectMoonOfficial').replace(/^@/, '');
 const YOUTUBE_PAGE_URL = process.env.YOUTUBE_PAGE_URL || `https://www.youtube.com/@${YOUTUBE_HANDLE}`;
 
@@ -71,9 +83,79 @@ const TWITTER_NODE_MAX_COOLDOWN_MS = Number(process.env.TWITTER_NODE_MAX_COOLDOW
 
 let loopTimer = null;
 let twitterTimer = null;
+let supervisorTimer = null;
 let twitterLock = false;
 let steamLock = false;
 let youtubeLock = false;
+
+// Watchdog 重生時會先 client.destroy() 再登入，
+// 這裡保留最新可用的 client，讓監測循環能接回去，而不是一直抱著死掉的物件。
+let activeClient = null;
+let clientDownLogged = false;
+
+function bindClient(client) {
+    if (client && client !== activeClient) {
+        activeClient = client;
+        console.log('[LimbusNewscheck] 已綁定 Discord client');
+    }
+    return activeClient;
+}
+
+function isClientUsable(client) {
+    if (!client) return false;
+    // 已連上 gateway 就一定能用；還在連線中就讓 REST 先試；
+    // 只有確定被 destroy 又沒 ready 才視為不可用。
+    if (typeof client.isReady === 'function' && client.isReady()) return true;
+    return client.destroyed !== true;
+}
+
+// 每個來源的健康狀態：太久沒成功取得資料就由看門狗強制重試
+const sourceHealth = {
+    steam: { name: 'Steam', interval: CHECK_INTERVAL, lastOkAt: 0, lastRunAt: 0 },
+    youtube: { name: 'YouTube', interval: CHECK_INTERVAL, lastOkAt: 0, lastRunAt: 0 },
+    twitter: { name: 'Twitter', interval: TWITTER_CHECK_INTERVAL, lastOkAt: 0, lastRunAt: 0 }
+};
+
+function triggerCheck(key, client = null) {
+    const health = sourceHealth[key];
+    const target = bindClient(client);
+    if (health) health.lastRunAt = Date.now();
+
+    if (!isClientUsable(target)) {
+        if (!clientDownLogged) {
+            clientDownLogged = true;
+            console.warn('[LimbusNewscheck] client 目前不可用（可能正在重生），監測暫停，恢復後會自動接回');
+        }
+        return;
+    }
+    clientDownLogged = false;
+
+    if (key === 'steam') void checkSteamUpdates(target, false, null);
+    else if (key === 'youtube') void checkYouTubeUpdates(target, false, null);
+    else if (key === 'twitter') void checkTwitterUpdates(target, false, null);
+}
+
+function startSupervisor() {
+    if (supervisorTimer) return;
+
+    supervisorTimer = setInterval(() => {
+        const now = Date.now();
+
+        for (const key of Object.keys(sourceHealth)) {
+            const health = sourceHealth[key];
+            const staleFor = now - health.lastOkAt;
+            const threshold = Math.max(health.interval * 3, 5 * 60 * 1000);
+
+            if (staleFor < threshold) continue;
+            if (now - health.lastRunAt < health.interval) continue;
+
+            console.warn(`⚠️ [LimbusNewscheck] ${health.name} 已 ${Math.round(staleFor / 60000)} 分鐘沒有成功取得資料，強制重試`);
+            triggerCheck(key);
+        }
+    }, 60_000);
+
+    if (typeof supervisorTimer.unref === 'function') supervisorTimer.unref();
+}
 
 const userStates = new Map(); // userId -> { lastFetchedId, recentIds, lastRequestAt }
 const feedCache = new Map(); // userId -> { fetchedAt, items }
@@ -280,6 +362,13 @@ function loadState() {
         const raw = fs.readFileSync(STATE_FILE, 'utf8');
         const data = JSON.parse(raw);
 
+        if (data?.savedAt) {
+            const gapMs = Date.now() - Date.parse(data.savedAt);
+            if (Number.isFinite(gapMs) && gapMs > 10 * 60 * 1000) {
+                console.log(`🕒 [LimbusNewscheck] 距上次儲存進度已 ${Math.round(gapMs / 60000)} 分鐘，會嘗試補發這段時間的新聞`);
+            }
+        }
+
         if (data?.users && typeof data.users === 'object') {
             for (const [userId, info] of Object.entries(data.users)) {
                 const state = getUserState(userId);
@@ -328,7 +417,7 @@ function serializeState() {
         cleanupRecent(state.recentIds);
         users[userId] = {
             lastFetchedId: state.lastFetchedId,
-            recentIds: [...state.recentIds.keys()].slice(-20)
+            recentIds: [...state.recentIds.keys()].slice(-200)
         };
     }
 
@@ -339,13 +428,13 @@ function serializeState() {
         users,
         steam: {
             lastSteamNewsId: steamState.lastSteamNewsId,
-            recentIds: [...steamState.recentIds.keys()].slice(-20)
+            recentIds: [...steamState.recentIds.keys()].slice(-200)
         },
         youtube: {
             channelId: youtubeState.channelId,
             lastVideoId: youtubeState.lastVideoId,
             lastPublishedAt: youtubeState.lastPublishedAt,
-            recentIds: [...youtubeState.recentIds.keys()].slice(-20)
+            recentIds: [...youtubeState.recentIds.keys()].slice(-200)
         },
         savedAt: new Date().toISOString()
     };
@@ -381,6 +470,77 @@ async function flushState() {
     }
 }
 
+// Render 重啟後狀態檔若被清掉，原本會直接建立新基準，停機期間的新聞就永遠不補發。
+// 這裡先從通知頻道最近的訊息把上次進度撈回來，撈不到才真的建立新基準。
+async function recoverPointersFromChannel(client) {
+    const twitterMissing = MONITORED_USERS.filter(user => !getUserState(user).lastFetchedId);
+    const needsSteam = !steamState.lastSteamNewsId;
+    const needsYoutube = !youtubeState.lastVideoId;
+
+    if (!needsSteam && !needsYoutube && !twitterMissing.length) return 0;
+    if (!isClientUsable(client)) return 0;
+
+    const channel = await client.channels.fetch(notifyChannelId).catch(() => null);
+    if (!channel?.messages?.fetch) return 0;
+
+    const messages = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (!messages?.size) return 0;
+
+    let steamId = null;
+    let youtubeId = null;
+    const tweetIds = new Map();
+
+    // 由新到舊，每個來源取最近一次送出的那一則
+    for (const msg of messages.values()) {
+        for (const embed of msg.embeds || []) {
+            if (steamId) continue;
+            const match = String(embed?.footer?.text || '').match(/識別碼:\s*(\d+)/);
+            if (match) steamId = match[1];
+        }
+
+        const text = msg.content || '';
+
+        if (!youtubeId) {
+            const match = text.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{11})/);
+            if (match) youtubeId = match[1];
+        }
+
+        for (const match of text.matchAll(/(?:vx|fx)twitter\.com\/([A-Za-z0-9_]+)\/status\/(\d+)/g)) {
+            const handle = match[1].toLowerCase();
+            if (!tweetIds.has(handle)) tweetIds.set(handle, match[2]);
+        }
+    }
+
+    let recovered = 0;
+
+    if (needsSteam && steamId) {
+        steamState.lastSteamNewsId = steamId;
+        recovered++;
+        console.log(`🧩 [Steam] 已從通知頻道歷史還原上次進度：${steamId}`);
+    }
+
+    if (needsYoutube && youtubeId) {
+        youtubeState.lastVideoId = youtubeId;
+        recovered++;
+        console.log(`🧩 [YouTube] 已從通知頻道歷史還原上次進度：${youtubeId}`);
+    }
+
+    for (const user of twitterMissing) {
+        const id = tweetIds.get(user.toLowerCase());
+        if (!id) continue;
+        getUserState(user).lastFetchedId = id;
+        recovered++;
+        console.log(`🧩 [Twitter][${user}] 已從通知頻道歷史還原上次進度：${id}`);
+    }
+
+    if (recovered) {
+        saveState();
+        await flushState();
+    }
+
+    return recovered;
+}
+
 // ── 共用工具 ─────────────────────────────────────────────────
 
 function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
@@ -395,6 +555,30 @@ function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
             ...(options.headers || {})
         }
     }).finally(() => clearTimeout(timeout));
+}
+
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// 送訊息：失敗先等一會重試一次；仍失敗且有備援 payload 就改送備援（例如拿掉附件）
+async function sendWithRetry(channel, payload, fallbackBuilder = null) {
+    let lastError = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            return await channel.send(payload);
+        } catch (error) {
+            lastError = error;
+            if (attempt === 0) await sleep(SEND_RETRY_DELAY_MS);
+        }
+    }
+
+    if (fallbackBuilder) {
+        return channel.send(await fallbackBuilder());
+    }
+
+    throw lastError;
 }
 
 function withTimeout(promise, timeoutMs, label) {
@@ -681,6 +865,12 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
         return;
     }
 
+    client = bindClient(client);
+    if (!isClientUsable(client)) {
+        console.warn('[LimbusNewscheck] client 不可用，本輪 Twitter 檢查略過');
+        return;
+    }
+
     twitterLock = true;
 
     try {
@@ -734,6 +924,8 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
                 continue;
             }
 
+            sourceHealth.twitter.lastOkAt = Date.now();
+
             if (!state.lastFetchedId && !isManual) {
                 state.lastFetchedId = pickNewestId(feedItems);
                 rememberRecent(state.recentIds, state.lastFetchedId);
@@ -772,31 +964,48 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
                 continue;
             }
 
-            state.lastFetchedId = pickNewestId(feedItems);
-            for (const item of newItems) rememberRecent(state.recentIds, item.id);
-            saveState();
+            let allDelivered = true;
 
             try {
                 if (!channel) {
                     channel = await client.channels.fetch(notifyChannelId);
                 }
+
                 if (channel) {
                     let isFirst = true;
                     for (const item of newItems) {
-                        const videoFile = await downloadTweetVideo(item);
-                        const titleLine = item.title ? `**${truncateText(item.title, 120)}**\n` : '';
-                        const videoNote = videoFile ? '\n🎬 影片已附加，可在 Discord 直接完整播放。' : '';
-                        await channel.send({
-                            content: `${isFirst ? `🔔 ${PING_ROLE} **偵測到 @${userId} 發布了新訊息：**\n\n` : ''}${titleLine}${item.link}${videoNote}`,
-                            files: videoFile ? [videoFile] : [],
-                            allowedMentions: isFirst ? { parse: ['roles'] } : { parse: [] }
-                        });
-                        isFirst = false;
+                        try {
+                            const videoFile = await downloadTweetVideo(item);
+                            const titleLine = item.title ? `**${truncateText(item.title, 120)}**\n` : '';
+                            const videoNote = videoFile ? '\n🎬 影片已附加，可在 Discord 直接完整播放。' : '';
+                            await sendWithRetry(channel, {
+                                content: `${isFirst ? `🔔 ${PING_ROLE} **偵測到 @${userId} 發布了新訊息：**\n\n` : ''}${titleLine}${item.link}${videoNote}`,
+                                files: videoFile ? [videoFile] : [],
+                                allowedMentions: isFirst ? { parse: ['roles'] } : { parse: [] }
+                            });
+                            // 只有真的送出才標記已處理
+                            rememberRecent(state.recentIds, item.id);
+                            isFirst = false;
+                            await sleep(SEND_GAP_MS);
+                        } catch (e) {
+                            allDelivered = false;
+                            console.error(`[Twitter][${userId}] 推文 ${item.id} 發送失敗，下一輪重試：${e.message}`);
+                            break;
+                        }
                     }
+                } else {
+                    allDelivered = false;
                 }
             } catch (e) {
+                allDelivered = false;
                 console.error(`[Twitter][${userId}] 發送訊息失敗：${e.message}`);
             }
+
+            // 全部送出才把指針推到最新；有失敗就留在原位，下一輪靠 recentIds 去重後補送
+            if (allDelivered) {
+                state.lastFetchedId = pickNewestId(feedItems);
+            }
+            saveState();
         }
 
         if (isManual && messageContext) {
@@ -834,6 +1043,12 @@ async function checkSteamUpdates(client, isManual = false, messageContext = null
         return;
     }
 
+    client = bindClient(client);
+    if (!isClientUsable(client)) {
+        console.warn('[LimbusNewscheck] client 不可用，本輪 Steam 檢查略過');
+        return;
+    }
+
     steamLock = true;
 
     try {
@@ -853,7 +1068,7 @@ async function checkSteamUpdates(client, isManual = false, messageContext = null
         }
 
         const data = await response.json();
-        const newsItems = Array.isArray(data?.appnews?.newsitems) ? data.appnews.newsitems : [];
+        let newsItems = Array.isArray(data?.appnews?.newsitems) ? data.appnews.newsitems : [];
 
         if (!newsItems.length) {
             if (isManual && messageContext) {
@@ -861,6 +1076,29 @@ async function checkSteamUpdates(client, isManual = false, messageContext = null
             }
             return;
         }
+
+        // 停機太久時 10 則不夠：找不到上次的識別碼就放大到 50 則再抓一次，避免中間的公告被跳過
+        if (!isManual && steamState.lastSteamNewsId && !newsItems.some(item => String(item.gid) === steamState.lastSteamNewsId)) {
+            if (newsCount < 50) {
+                const wideResponse = await fetchWithTimeout(
+                    `https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=${STEAM_APP_ID}&count=50&format=json`,
+                    {},
+                    STEAM_FETCH_TIMEOUT_MS
+                ).catch(() => null);
+
+                if (wideResponse?.ok) {
+                    const wideData = await wideResponse.json().catch(() => null);
+                    const wideItems = Array.isArray(wideData?.appnews?.newsitems) ? wideData.appnews.newsitems : [];
+                    if (wideItems.length > newsItems.length) newsItems = wideItems;
+                }
+            }
+
+            if (!newsItems.some(item => String(item.gid) === steamState.lastSteamNewsId)) {
+                console.warn('[Steam] 停機期間的公告超出可抓取範圍，較舊的幾則可能無法補發');
+            }
+        }
+
+        sourceHealth.steam.lastOkAt = Date.now();
 
         const newestItem = newsItems[0];
         const currentId = String(newestItem.gid);
@@ -931,33 +1169,66 @@ async function checkSteamUpdates(client, isManual = false, messageContext = null
             return;
         }
 
-        steamState.lastSteamNewsId = currentId;
-        for (const item of uniqueUnseen) rememberRecent(steamState.recentIds, String(item.gid));
-        saveState();
+        let allDelivered = true;
 
         try {
             const channel = await client.channels.fetch(notifyChannelId);
-            if (!channel) return;
 
-            let firstMessage = true;
+            if (!channel) {
+                allDelivered = false;
+            } else {
+                let firstMessage = true;
 
-            for (const item of uniqueUnseen) {
-                const payload = await buildSteamAnnouncementPayload(item);
+                for (const item of uniqueUnseen) {
+                    try {
+                        const payload = await buildSteamAnnouncementPayload(item);
 
-                await channel.send({
-                    content: firstMessage
-                        ? `🔔 ${PING_ROLE} **監測到邊獄巴士有 ${uniqueUnseen.length} 則全新 Steam 公告發布！**`
-                        : undefined,
-                    embeds: payload.embeds,
-                    files: payload.files,
-                    allowedMentions: firstMessage ? { parse: ['roles'] } : { parse: [] }
-                });
+                        await sendWithRetry(channel, {
+                            content: firstMessage
+                                ? `🔔 ${PING_ROLE} **監測到邊獄巴士有 ${uniqueUnseen.length} 則全新 Steam 公告發布！**`
+                                : undefined,
+                            embeds: payload.embeds,
+                            files: payload.files,
+                            allowedMentions: firstMessage ? { parse: ['roles'] } : { parse: [] }
+                        }, async () => ({
+                            // 附件太大或下載不完整時，退回純文字公告，至少不讓這則消失
+                            content: firstMessage
+                                ? `🔔 ${PING_ROLE} **監測到邊獄巴士有 ${uniqueUnseen.length} 則全新 Steam 公告發布！**`
+                                : undefined,
+                            embeds: [
+                                new EmbedBuilder()
+                                    .setTitle(`📢 ${item.title}`)
+                                    .setURL(item.url)
+                                    .setDescription(
+                                        stripSteamContent(item.contents || '').slice(0, 900) || '（沒有內容）'
+                                    )
+                                    .setColor(0x1a3a6c)
+                                    .setFooter({ text: `來源: Steam 官方新聞中心 | 識別碼: ${item.gid}` })
+                            ],
+                            allowedMentions: firstMessage ? { parse: ['roles'] } : { parse: [] }
+                        }));
 
-                firstMessage = false;
+                        // 只有真的送出才標記已處理
+                        rememberRecent(steamState.recentIds, String(item.gid));
+                        firstMessage = false;
+                        await sleep(SEND_GAP_MS);
+                    } catch (e) {
+                        allDelivered = false;
+                        console.error(`[Steam] 公告 ${item.gid} 發送失敗，下一輪重試：${e.message}`);
+                        break;
+                    }
+                }
             }
         } catch (e) {
+            allDelivered = false;
             console.error(`[Steam] 發送訊息失敗：${e.message}`);
         }
+
+        // 全部送出才把指針推到最新，避免中途失敗的公告被永久跳過
+        if (allDelivered) {
+            steamState.lastSteamNewsId = currentId;
+        }
+        saveState();
     } catch (err) {
         console.warn(`⚠️ Steam 公告同步故障 (${err.message})`);
         if (isManual && messageContext) {
@@ -1026,6 +1297,12 @@ async function checkYouTubeUpdates(client, isManual = false, messageContext = nu
         return;
     }
 
+    client = bindClient(client);
+    if (!isClientUsable(client)) {
+        console.warn('[LimbusNewscheck] client 不可用，本輪 YouTube 檢查略過');
+        return;
+    }
+
     youtubeLock = true;
 
     try {
@@ -1066,6 +1343,8 @@ async function checkYouTubeUpdates(client, isManual = false, messageContext = nu
             }
             return;
         }
+
+        sourceHealth.youtube.lastOkAt = Date.now();
 
         if (!youtubeState.lastVideoId && !isManual) {
             youtubeState.lastVideoId = feedItems[0].id;
@@ -1118,43 +1397,68 @@ async function checkYouTubeUpdates(client, isManual = false, messageContext = nu
             return;
         }
 
-        youtubeState.lastVideoId = feedItems[0].id;
-        youtubeState.lastPublishedAt = feedItems[0].published || new Date().toISOString();
-        for (const item of newItems) rememberRecent(youtubeState.recentIds, item.id);
-        saveState();
+        let allDelivered = true;
 
         try {
             const channel = await client.channels.fetch(notifyChannelId);
-            if (channel) {
-                let currentMsg = `🔔 ${PING_ROLE} **@${YOUTUBE_HANDLE} 發布了 ${newItems.length} 部新影片：**\n\n`;
-                let isFirst = true;
+
+            if (!channel) {
+                allDelivered = false;
+            } else {
+                // 先把要送的內容切成數段，才能逐段記錄「哪些影片已經送出去了」
+                const chunks = [];
+                let chunkItems = [];
+                let chunkText = `🔔 ${PING_ROLE} **@${YOUTUBE_HANDLE} 發布了 ${newItems.length} 部新影片：**\n\n`;
 
                 for (const item of newItems) {
                     const titleLine = item.title ? `**${truncateText(item.title, 120)}**\n` : '';
                     const itemBlock = `${titleLine}${item.link}\n\n`;
 
-                    if ((currentMsg + itemBlock).length > 1900) {
-                        await channel.send({
-                            content: currentMsg.trim(),
-                            allowedMentions: isFirst ? { parse: ['roles'] } : { parse: [] }
-                        });
-                        currentMsg = itemBlock;
-                        isFirst = false;
+                    if ((chunkText + itemBlock).length > 1900) {
+                        chunks.push({ text: chunkText, items: chunkItems });
+                        chunkText = itemBlock;
+                        chunkItems = [item];
                     } else {
-                        currentMsg += itemBlock;
+                        chunkText += itemBlock;
+                        chunkItems.push(item);
                     }
                 }
 
-                if (currentMsg.trim()) {
-                    await channel.send({
-                        content: currentMsg.trim(),
-                        allowedMentions: isFirst ? { parse: ['roles'] } : { parse: [] }
-                    });
+                if (chunkItems.length) {
+                    chunks.push({ text: chunkText, items: chunkItems });
+                }
+
+                let isFirst = true;
+                for (const part of chunks) {
+                    try {
+                        await sendWithRetry(channel, {
+                            content: part.text.trim(),
+                            allowedMentions: isFirst ? { parse: ['roles'] } : { parse: [] }
+                        });
+
+                        for (const item of part.items) {
+                            rememberRecent(youtubeState.recentIds, item.id);
+                        }
+                        isFirst = false;
+                        await sleep(SEND_GAP_MS);
+                    } catch (e) {
+                        allDelivered = false;
+                        console.error(`[YouTube] 發送訊息失敗，下一輪重試：${e.message}`);
+                        break;
+                    }
                 }
             }
         } catch (e) {
+            allDelivered = false;
             console.error(`[YouTube] 發送訊息失敗：${e.message}`);
         }
+
+        // 全部送出才把指針推到最新，避免中途失敗的影片被永久跳過
+        if (allDelivered) {
+            youtubeState.lastVideoId = feedItems[0].id;
+            youtubeState.lastPublishedAt = feedItems[0].published || new Date().toISOString();
+        }
+        saveState();
     } catch (err) {
         console.warn(`⚠️ YouTube 同步故障 (${err.message})`);
         if (isManual && messageContext) {
@@ -1180,34 +1484,52 @@ function getNotifyChannel() {
 // ── 啟動定時循環 ─────────────────────────────────────────────
 
 function startNewsCheckLoop(client) {
+    bindClient(client);
+
     if (globalThis.__NEWSCHECK_LOOP_STARTED__) {
-        console.log('ℹ️ [LimbusNewscheck] 已啟動過，略過重複初始化');
+        // 監測循環已存在：只更新 client 綁定，讓 Watchdog 重生後能自動接回
+        console.log('ℹ️ [LimbusNewscheck] 已啟動過，更新 client 綁定（沿用既有循環）');
         return;
     }
     globalThis.__NEWSCHECK_LOOP_STARTED__ = true;
 
     loadState();
 
-    // 啟動時先各跑一次
-    void checkSteamUpdates(client, false, null);
-    void checkYouTubeUpdates(client, false, null);
-    void checkTwitterUpdates(client, false, null);
+    const startedAt = Date.now();
+    sourceHealth.steam.lastOkAt = startedAt;
+    sourceHealth.youtube.lastOkAt = startedAt;
+    sourceHealth.twitter.lastOkAt = startedAt;
+
+    // 啟動時先補回進度，再各跑一次
+    void (async () => {
+        try {
+            await recoverPointersFromChannel(client);
+        } catch (err) {
+            console.warn(`[LimbusNewscheck] 從通知頻道還原進度失敗：${err.message}`);
+        }
+
+        triggerCheck('steam', client);
+        triggerCheck('youtube', client);
+        triggerCheck('twitter', client);
+    })();
 
     // Steam / YouTube 較便宜，維持 2 分鐘
     loopTimer = setInterval(() => {
-        void checkSteamUpdates(client, false, null);
-        void checkYouTubeUpdates(client, false, null);
+        triggerCheck('steam');
+        triggerCheck('youtube');
     }, CHECK_INTERVAL);
 
     // Twitter 走 Nitter，拉長到 5 分鐘
     twitterTimer = setInterval(() => {
-        void checkTwitterUpdates(client, false, null);
+        triggerCheck('twitter');
     }, TWITTER_CHECK_INTERVAL);
+
+    startSupervisor();
 
     if (typeof loopTimer.unref === 'function') loopTimer.unref();
     if (typeof twitterTimer.unref === 'function') twitterTimer.unref();
 
-    console.log(`✅ [LimbusNewscheck] 監測循環啟動，Steam/YouTube ${CHECK_INTERVAL / 1000}s、Twitter ${TWITTER_CHECK_INTERVAL / 1000}s`);
+    console.log(`✅ [LimbusNewscheck] 監測循環啟動，Steam/YouTube ${CHECK_INTERVAL / 1000}s、Twitter ${TWITTER_CHECK_INTERVAL / 1000}s（含看門狗）`);
 }
 
 module.exports = {
