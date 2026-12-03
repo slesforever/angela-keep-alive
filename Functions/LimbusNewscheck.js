@@ -30,6 +30,8 @@
 //      這是最便宜的可用管道；預設輪詢放寬到 10 分鐘，避免按量計費爆掉
 //  25. 免費 Nitter 節點換成 2026/12 實測還活著的站點（mie.foundation、xitter、teapaw 系列），
 //      推特監測恢復預設啟用、不需要任何金鑰；要關掉請設 TWITTER_NITTER=off
+//  26. 金鑰來源（X_BEARER_TOKEN／TWITTERAPI_IO_KEY）失效時不再整個掛掉：
+//      例如 X API 回 401 就暫停 30 分鐘並自動退回免費 Nitter 節點，手動測試也會說明該刪哪個變數
 //
 // 可直接覆蓋 Functions/LimbusNewscheck.js
 
@@ -812,13 +814,36 @@ async function fetchTweetItemsFromCustomFeed(userId) {
 }
 
 function twitterSourceHint() {
-    if (X_BEARER_TOKEN || TWITTERAPI_IO_KEY) return '';
+    if (X_BEARER_TOKEN) return '\n\n💡 偵測到 `X_BEARER_TOKEN` 這把金鑰無法使用（401 代表過期或方案不支援讀時間軸）。把它從環境變數刪掉後重新部署，就會自動改用免費 Nitter 節點。';
+    if (TWITTERAPI_IO_KEY) return '\n\n💡 偵測到 `TWITTERAPI_IO_KEY` 但無法取得推文（可能是額度用完或金鑰失效）。把它刪掉後重新部署，就會自動改用免費 Nitter 節點。';
     return '\n\n💡 免費 Nitter 節點是義工在跑，偶爾會集體掛掉。可以過一陣子再試，或設定 `X_TIMELINE_ENDPOINTS` 換成別的節點；想要穩定就設 `TWITTERAPI_IO_KEY`（twitterapi.io，按量計費）或官方 `X_BEARER_TOKEN`。';
 }
 
+// 金鑰失效（例如 X API 401）時不要整段掛掉，暫停該來源後自動退回免費 Nitter 節點
+let xApiCooldownUntil = 0;
+let twitterApiIoCooldownUntil = 0;
+const KEYED_SOURCE_COOLDOWN_MS = Number(process.env.TWITTER_KEY_COOLDOWN_MS || 30 * 60 * 1000);
+
 async function fetchTweetItemsForUser(userId, options = {}) {
-    if (X_BEARER_TOKEN) return fetchTweetItemsFromXApi(userId);
-    if (TWITTERAPI_IO_KEY) return fetchTweetItemsFromTwitterApiIO(userId);
+    const ignoreCooldown = options.ignoreCooldown === true;
+
+    if (X_BEARER_TOKEN && (ignoreCooldown || Date.now() > xApiCooldownUntil)) {
+        try {
+            return await fetchTweetItemsFromXApi(userId);
+        } catch (err) {
+            xApiCooldownUntil = Date.now() + KEYED_SOURCE_COOLDOWN_MS;
+            console.warn(`⚠️ [Twitter] 官方 X API 不可用（${err.message}），暫停 ${Math.round(KEYED_SOURCE_COOLDOWN_MS / 60000)} 分鐘並改用免費 Nitter 節點`);
+        }
+    }
+
+    if (TWITTERAPI_IO_KEY && (ignoreCooldown || Date.now() > twitterApiIoCooldownUntil)) {
+        try {
+            return await fetchTweetItemsFromTwitterApiIO(userId);
+        } catch (err) {
+            twitterApiIoCooldownUntil = Date.now() + KEYED_SOURCE_COOLDOWN_MS;
+            console.warn(`⚠️ [Twitter] twitterapi.io 不可用（${err.message}），暫停 ${Math.round(KEYED_SOURCE_COOLDOWN_MS / 60000)} 分鐘並改用免費 Nitter 節點`);
+        }
+    }
 
     if (TWITTER_RSS_FEEDS.has(String(userId).toLowerCase())) {
         try {
