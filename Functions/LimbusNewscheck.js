@@ -21,6 +21,15 @@
 //  17. client 被 Watchdog 重生後會自動接回，不再抱著已銷毀的 client 無聲停擺
 //  18. Steam 找不到上次識別碼時自動放大到 50 則，補回較長時間的缺口
 //  19. 啟動時會記錄「距上次進度幾分鐘」，方便判斷這次補發的範圍
+//  20. 推特來源改為三段式：官方 X API（X_BEARER_TOKEN）→ 自訂 RSS（TWITTER_RSS_FEEDS）→ Nitter 節點
+//  21. Nitter 節點清單改為定期從公開健康清單自動更新，節點掛掉不用再改程式
+//  22. 手動測試會清掉節點冷卻並重試全部來源；全部失敗時直接提示該怎麼設定
+//  23. 免費 Nitter 節點已全數失效：沒有可用來源時推特監測自動停用，
+//      不再每輪刷錯誤；手動測試會直接說明要設定什麼。Nitter 需 TWITTER_NITTER=on 才會嘗試
+//  24. 新增 twitterapi.io 直讀時間軸（TWITTERAPI_IO_KEY）：RSS.app 等轉換器已抓不到 X，
+//      這是最便宜的可用管道；預設輪詢放寬到 10 分鐘，避免按量計費爆掉
+//  25. 免費 Nitter 節點換成 2026/12 實測還活著的站點（mie.foundation、xitter、teapaw 系列），
+//      推特監測恢復預設啟用、不需要任何金鑰；要關掉請設 TWITTER_NITTER=off
 //
 // 可直接覆蓋 Functions/LimbusNewscheck.js
 
@@ -45,7 +54,7 @@ const STEAM_APP_ID = '1973530';
 
 // 各來源獨立節奏
 const CHECK_INTERVAL = Number(process.env.CHECK_INTERVAL_MS || 60 * 1000);
-const TWITTER_CHECK_INTERVAL = Number(process.env.TWITTER_CHECK_INTERVAL_MS || 3 * 60 * 1000);
+let TWITTER_CHECK_INTERVAL = Number(process.env.TWITTER_CHECK_INTERVAL_MS || 3 * 60 * 1000);
 // 必須小於輪詢間隔，否則每兩輪會被跳過一次，實際延遲直接翻倍
 const TWITTER_MIN_FETCH_GAP_MS = Number(process.env.TWITTER_MIN_FETCH_GAP_MS || 2 * 60 * 1000);
 const TWITTER_CACHE_TTL_MS = Number(process.env.TWITTER_CACHE_TTL_MS || 4 * 60 * 1000);
@@ -67,11 +76,46 @@ const SEND_RETRY_DELAY_MS = Number(process.env.NEWS_SEND_RETRY_DELAY_MS || 4000)
 const YOUTUBE_HANDLE = (process.env.YOUTUBE_HANDLE || 'ProjectMoonOfficial').replace(/^@/, '');
 const YOUTUBE_PAGE_URL = process.env.YOUTUBE_PAGE_URL || `https://www.youtube.com/@${YOUTUBE_HANDLE}`;
 
+// 2026/12 實測存活、且 RSS 有實際推文內容的免費節點（舊的 netbub / xcancel / poast 已死）
 const TIMELINE_ENDPOINTS = (process.env.X_TIMELINE_ENDPOINTS ||
-    'https://nitter.meowing.monster/{user}/rss,https://shitter.thepixora.com/{user}/rss,https://nitter.netbub.com/{user}/rss,https://xcancel.com/{user}/rss,https://nitter.poast.org/{user}/rss')
+    'https://nitter.mie.foundation/{user}/rss,https://xitter.cf/{user}/rss,https://teapaw.org/{user}/rss,https://xitter.gq/{user}/rss,https://nitter.gq/{user}/rss,https://teapawt.net/{user}/rss,https://goyimx.com/{user}/rss')
     .split(',')
     .map(s => s.trim().replace(/\/$/, ''))
     .filter(Boolean);
+
+// 推特來源優先順序：官方 X API → twitterapi.io → 每個帳號的自訂 RSS → 免費 Nitter 節點（預設）
+const X_BEARER_TOKEN = String(process.env.X_BEARER_TOKEN || process.env.TWITTER_BEARER_TOKEN || '').trim();
+// twitterapi.io：讀公開推文用，不需要自己的 X 帳號，按「回傳的推文數」計費（約 $0.15／1000 則）
+const TWITTERAPI_IO_KEY = String(process.env.TWITTERAPI_IO_KEY || process.env.TWITTERAPI_KEY || '').trim();
+const TWITTER_RSS_FEEDS = parseFeedMap(process.env.TWITTER_RSS_FEEDS || '');
+
+// 免費 Nitter 節點：部分站點仍正常供應 RSS（見上面的清單），所以預設就走免費路線，不用任何金鑰。
+// 節點會來來去去，掛掉時程式有退避 + 動態清單；不想用可設 TWITTER_NITTER=off 整段關掉。
+const TWITTER_NITTER_ENABLED = !/^(0|off|false|no)$/i.test(String(process.env.TWITTER_NITTER || '').trim());
+const TWITTER_SOURCE = X_BEARER_TOKEN
+    ? 'x_api'
+    : (TWITTERAPI_IO_KEY
+        ? 'twitterapi_io'
+        : (TWITTER_RSS_FEEDS.size ? 'custom_rss' : (TWITTER_NITTER_ENABLED ? 'nitter' : 'disabled')));
+const TWITTER_DISABLED = TWITTER_SOURCE === 'disabled';
+
+// twitterapi.io 按回傳的推文數計費，每 3 分鐘抓一次會很貴；沒有手動指定間隔時自動放寬到 10 分鐘
+if (!process.env.TWITTER_CHECK_INTERVAL_MS && TWITTER_SOURCE === 'twitterapi_io') {
+    TWITTER_CHECK_INTERVAL = 10 * 60 * 1000;
+}
+
+// 例：TWITTER_RSS_FEEDS="LimbusCompany_B=https://rss.app/feeds/xxx.xml,ProjMoonStudio=https://..."
+function parseFeedMap(raw) {
+    const map = new Map();
+    for (const part of String(raw).split(',')) {
+        const eq = part.indexOf('=');
+        if (eq <= 0) continue;
+        const handle = part.slice(0, eq).trim().replace(/^@/, '').toLowerCase();
+        const url = part.slice(eq + 1).trim();
+        if (handle && /^https?:\/\//i.test(url)) map.set(handle, url);
+    }
+    return map;
+}
 
 // 狀態檔跟著其他玩家資料一起走，Render 重啟不會清空
 const DATA_DIR = process.env.PLAYER_DATA_DIR || path.join(process.cwd(), 'data');
@@ -117,6 +161,7 @@ const sourceHealth = {
 };
 
 function triggerCheck(key, client = null) {
+    if (key === 'twitter' && TWITTER_DISABLED) return;
     const health = sourceHealth[key];
     const target = bindClient(client);
     if (health) health.lastRunAt = Date.now();
@@ -142,6 +187,7 @@ function startSupervisor() {
         const now = Date.now();
 
         for (const key of Object.keys(sourceHealth)) {
+            if (key === 'twitter' && TWITTER_DISABLED) continue;
             const health = sourceHealth[key];
             const staleFor = now - health.lastOkAt;
             const threshold = Math.max(health.interval * 3, 5 * 60 * 1000);
@@ -647,6 +693,145 @@ function markNodeFailed(nodeTemplate) {
     console.warn(`⚠️ [Twitter] ${nodeTemplate} 失敗 ${failures} 次，冷卻 ${Math.round(backoff / 1000)}s`);
 }
 
+// ── 節點清單自動更新 + 其他推特來源 ─────────────────────────
+
+const NITTER_DISCOVERY_URL = process.env.NITTER_DISCOVERY_URL || 'https://status.d420.de/api/v1/instances';
+const NITTER_DISCOVERY_TTL_MS = Number(process.env.NITTER_DISCOVERY_TTL_MS || 30 * 60 * 1000);
+
+let discoveredNodes = [];
+let discoveredAt = 0;
+
+// Nitter 節點來來去去，改成定期抓公開的節點健康清單，不用每次改程式
+async function discoverNitterNodes() {
+    if (discoveredNodes.length && Date.now() - discoveredAt < NITTER_DISCOVERY_TTL_MS) return discoveredNodes;
+    discoveredAt = Date.now();
+
+    try {
+        const res = await fetchWithTimeout(NITTER_DISCOVERY_URL, { headers: { accept: 'application/json' } }, 6000);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const data = await res.json();
+        const hosts = Array.isArray(data?.hosts) ? data.hosts : [];
+        const nodes = hosts
+            .filter(h => h?.rss === true && typeof h?.url === 'string')
+            .sort((a, b) => (b.points || 0) - (a.points || 0))
+            .slice(0, 6)
+            .map(h => `${h.url.replace(/\/$/, '')}/{user}/rss`);
+
+        if (nodes.length) {
+            discoveredNodes = nodes;
+            console.log(`🔎 [Twitter] 已更新 Nitter 節點清單（${nodes.length} 個）`);
+        }
+    } catch (err) {
+        console.warn(`⚠️ [Twitter] 取得 Nitter 節點清單失敗：${err.message}`);
+    }
+
+    return discoveredNodes;
+}
+
+function getAllNodes() {
+    return [...new Set([...TIMELINE_ENDPOINTS, ...discoveredNodes])];
+}
+
+// 官方 X API（需要 X_BEARER_TOKEN，Basic 方案以上才有時間軸讀取權）
+async function fetchTweetItemsFromXApi(userId) {
+    const headers = { authorization: `Bearer ${X_BEARER_TOKEN}` };
+
+    const userRes = await fetchWithTimeout(
+        `https://api.twitter.com/2/users/by/username/${encodeURIComponent(userId)}`,
+        { headers },
+        8000
+    );
+    if (!userRes.ok) throw new Error(`X API 帳號查詢失敗 HTTP ${userRes.status}`);
+
+    const userJson = await userRes.json();
+    const accountId = userJson?.data?.id;
+    if (!accountId) throw new Error('X API 查不到這個帳號');
+
+    const timelineRes = await fetchWithTimeout(
+        `https://api.twitter.com/2/users/${accountId}/tweets?max_results=20&exclude=replies,retweets&tweet.fields=created_at,text`,
+        { headers },
+        10000
+    );
+    if (!timelineRes.ok) throw new Error(`X API 時間軸查詢失敗 HTTP ${timelineRes.status}`);
+
+    const timeline = await timelineRes.json();
+    const items = (Array.isArray(timeline?.data) ? timeline.data : [])
+        .map(tweet => ({
+            id: String(tweet.id),
+            link: `https://vxtwitter.com/${userId}/status/${tweet.id}`,
+            title: tweet.text ? decodeXmlEntities(tweet.text) : null,
+            createdAt: tweet.created_at || null,
+        }));
+
+    if (!items.length) throw new Error('X API 沒有回傳推文');
+    items.sort(compareTweetFreshness);
+    return items;
+}
+
+// twitterapi.io：讀公開時間軸，不需要自己的 X 帳號，按回傳推文數計費
+async function fetchTweetItemsFromTwitterApiIO(userId) {
+    const url = `https://api.twitterapi.io/twitter/user/last_tweets?userName=${encodeURIComponent(userId)}&includeReplies=false`;
+    const res = await fetchWithTimeout(url, { headers: { 'X-API-Key': TWITTERAPI_IO_KEY } }, 10000);
+    if (!res.ok) throw new Error(`twitterapi.io HTTP ${res.status}`);
+
+    const json = await res.json();
+    const tweets = Array.isArray(json?.tweets)
+        ? json.tweets
+        : (Array.isArray(json?.data?.tweets) ? json.data.tweets : []);
+
+    const items = tweets
+        .filter(tweet => tweet?.id && !tweet.isReply && !tweet.isRetweet)
+        .map(tweet => ({
+            id: String(tweet.id),
+            link: `https://vxtwitter.com/${userId}/status/${tweet.id}`,
+            title: tweet.text ? decodeXmlEntities(tweet.text) : null,
+            createdAt: tweet.createdAt || null,
+        }));
+
+    if (!items.length) throw new Error('twitterapi.io 沒有回傳推文（可能是金鑰額度用完）');
+    items.sort(compareTweetFreshness);
+    return items;
+}
+
+// 自訂 RSS（自己架的 Nitter、RSS.app 之類產生的來源）
+async function fetchTweetItemsFromCustomFeed(userId) {
+    const feedUrl = TWITTER_RSS_FEEDS.get(String(userId).toLowerCase());
+    if (!feedUrl) return null;
+
+    const res = await fetchWithTimeout(
+        feedUrl,
+        { headers: { accept: 'application/rss+xml,application/xml,text/xml,*/*' } },
+        10000
+    );
+    if (!res.ok) throw new Error(`自訂 RSS HTTP ${res.status}`);
+
+    const items = parseTwitterItems(await res.text());
+    if (!items.length) throw new Error('自訂 RSS 沒有可解析的推文');
+    return items;
+}
+
+function twitterSourceHint() {
+    if (X_BEARER_TOKEN || TWITTERAPI_IO_KEY) return '';
+    return '\n\n💡 免費 Nitter 節點是義工在跑，偶爾會集體掛掉。可以過一陣子再試，或設定 `X_TIMELINE_ENDPOINTS` 換成別的節點；想要穩定就設 `TWITTERAPI_IO_KEY`（twitterapi.io，按量計費）或官方 `X_BEARER_TOKEN`。';
+}
+
+async function fetchTweetItemsForUser(userId, options = {}) {
+    if (X_BEARER_TOKEN) return fetchTweetItemsFromXApi(userId);
+    if (TWITTERAPI_IO_KEY) return fetchTweetItemsFromTwitterApiIO(userId);
+
+    if (TWITTER_RSS_FEEDS.has(String(userId).toLowerCase())) {
+        try {
+            return await fetchTweetItemsFromCustomFeed(userId);
+        } catch (err) {
+            console.warn(`⚠️ [Twitter] @${userId} 自訂 RSS 失敗，改用 Nitter：${err.message}`);
+        }
+    }
+
+    await discoverNitterNodes();
+    return fetchTweetItemsFromAllNodes(userId, options);
+}
+
 // ── 解析 ─────────────────────────────────────────────────────
 
 function parseTwitterItems(xml) {
@@ -811,8 +996,9 @@ async function fetchTweetItemsFromNode(nodeTemplate, userId) {
     throw new Error(`${nodeTemplate}：${errors.join('；')}`);
 }
 
-async function fetchTweetItemsFromAllNodes(userId) {
-    const ready = TIMELINE_ENDPOINTS.filter(isNodeReady);
+async function fetchTweetItemsFromAllNodes(userId, { ignoreCooldown = false } = {}) {
+    const nodes = getAllNodes();
+    const ready = ignoreCooldown ? nodes : nodes.filter(isNodeReady);
 
     if (!ready.length) {
         throw new Error('所有 Nitter 來源都在冷卻中');
@@ -860,6 +1046,25 @@ async function fetchTweetItemsFromAllNodes(userId) {
 // ── Twitter 監測 ─────────────────────────────────────────────
 
 async function checkTwitterUpdates(client, isManual = false, messageContext = null, targetUserId = null) {
+    if (TWITTER_DISABLED) {
+        if (isManual && messageContext) {
+            await messageContext.reply({
+                content: [
+                    '⚠️ **推特監測目前是關閉狀態**',
+                    '偵測到環境變數 `TWITTER_NITTER=off`，所以不會去抓推特。',
+                    '',
+                    '要恢復的話，把 `TWITTER_NITTER` 刪掉（或設成 on）後重新部署即可，免費 Nitter 節點就會重新啟用。',
+                    '',
+                    '若想更穩定，也可以設 `TWITTERAPI_IO_KEY`（twitterapi.io，按量計費）或官方 `X_BEARER_TOKEN`。',
+                    '',
+                    'Steam 與 YouTube 監測不受影響，官方公告照常推送。'
+                ].join('\n'),
+                allowedMentions: { parse: [] }
+            }).catch(() => { });
+        }
+        return;
+    }
+
     if (twitterLock) {
         if (!isManual) console.log('⏳ [Twitter] 上一輪尚未完成，略過本輪');
         return;
@@ -875,6 +1080,12 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
 
     try {
         const usersToCheck = targetUserId ? [targetUserId] : MONITORED_USERS;
+
+        // 手動測試時清掉冷卻，確保真的重新試過所有來源
+        if (isManual) {
+            nodeCooldownUntil.clear();
+            nodeFailures.clear();
+        }
 
         if (!isManual) {
             console.log(`⏳ Angela 正在檢查官方帳號：${usersToCheck.map(u => '@' + u).join(', ')} ...`);
@@ -900,8 +1111,8 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
 
             try {
                 feedItems = await withTimeout(
-                    fetchTweetItemsFromAllNodes(userId),
-                    10000,
+                    fetchTweetItemsForUser(userId, { ignoreCooldown: isManual }),
+                    12000,
                     `@${userId} X timeline`
                 );
                 feedCache.set(userId, { fetchedAt: Date.now(), items: feedItems });
@@ -1022,7 +1233,7 @@ async function checkTwitterUpdates(client, isManual = false, messageContext = nu
                 });
             } else {
                 const extra = manualErrors.length ? `\n\n失敗項目：\n${manualErrors.join('\n')}` : '';
-                await messageContext.reply(`❌ **手動測試未取得有效推文。**${extra}`);
+                await messageContext.reply(`❌ **手動測試未取得有效推文。**${extra}${twitterSourceHint()}`);
             }
         }
     } catch (error) {
@@ -1519,17 +1730,27 @@ function startNewsCheckLoop(client) {
         triggerCheck('youtube');
     }, CHECK_INTERVAL);
 
-    // Twitter 走 Nitter，拉長到 5 分鐘
-    twitterTimer = setInterval(() => {
-        triggerCheck('twitter');
-    }, TWITTER_CHECK_INTERVAL);
+    // 推特需要可用來源（官方 X API 或自訂 RSS）；沒有來源就整段停用，不建立計時器
+    if (!TWITTER_DISABLED) {
+        twitterTimer = setInterval(() => {
+            triggerCheck('twitter');
+        }, TWITTER_CHECK_INTERVAL);
+    }
 
     startSupervisor();
 
     if (typeof loopTimer.unref === 'function') loopTimer.unref();
-    if (typeof twitterTimer.unref === 'function') twitterTimer.unref();
+    if (twitterTimer && typeof twitterTimer.unref === 'function') twitterTimer.unref();
 
-    console.log(`✅ [LimbusNewscheck] 監測循環啟動，Steam/YouTube ${CHECK_INTERVAL / 1000}s、Twitter ${TWITTER_CHECK_INTERVAL / 1000}s（含看門狗）`);
+    const twitterSource = TWITTER_DISABLED
+        ? '未啟用（需 TWITTERAPI_IO_KEY 或 X_BEARER_TOKEN）'
+        : (TWITTER_SOURCE === 'x_api'
+            ? '官方 X API'
+            : (TWITTER_SOURCE === 'twitterapi_io'
+                ? `twitterapi.io（每 ${TWITTER_CHECK_INTERVAL / 60000} 分鐘）`
+                : (TWITTER_SOURCE === 'custom_rss' ? '自訂 RSS' : `免費 Nitter 節點（${getAllNodes().length} 個）`)));
+
+    console.log(`✅ [LimbusNewscheck] 監測循環啟動，Steam/YouTube ${CHECK_INTERVAL / 1000}s（含看門狗）；推特：${twitterSource}`);
 }
 
 module.exports = {
