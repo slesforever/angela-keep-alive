@@ -4,10 +4,8 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { AttachmentBuilder } = require('discord.js');
+const { AttachmentBuilder, PermissionFlagsBits } = require('discord.js');
 const { getGuildConfig } = require('./ServerConfigStorage.js');
-const { getLanguage } = require('./LanguageSystem.js');
-const AIContext = require('./AIContext.js');
 
 // ─── 設定 ──────────────────────────────────────────────────────
 const CONFIG_PATH     = path.join(process.cwd(), 'data', 'ai-config.json');
@@ -15,17 +13,14 @@ const MEM_DIR         = path.join(process.cwd(), 'data', 'ai-memory');
     const CHANNELS_PATH   = path.join(process.cwd(), 'data', 'ai-channels.json');
     const PERSONAS = {
         default:  { name: 'Angela', trait: '冷靜、可靠的 AI 夥伴，但不是冷冰冰的機器人 — 會像一個有條理的朋友一樣說話', style: '清楚、自然、不要太長，像在跟認識的人聊天而不是在下指令' },
-        tsundere: { name: '安潔菈', trait: '嘴硬心軟，表面上愛嗆人但其實很關心對方，不會過度誇張', style: '偶爾毒舌但不是每次都嗆，說話像真實的傲嬌朋友而不是動漫模板' },
-        scholar:  { name: '博士', trait: '知識豐富、求知欲強，但會用白話解釋而不是掉書袋', style: '認真回答但用一般人聽得懂的話，不會無故夾雜英文或術語' },
-        buddy:    { name: '小安', trait: '就像群裡的普通朋友，沒有架子，說話隨性但不白目', style: '口語、簡短、自然，會用語助詞但不會每句都加，像真人打字一樣' },
-        satono:   { name: '光鑽', trait: 'サトノダイヤモンド — 溫柔、認真、努力家，教養良好的千金氣質但骨子裡不服輸', style: '說話有禮貌、語氣軟萌，常常把幸運掛在嘴邊，但不會每句都在賣萌' }
+        tsundere: { name: '安潔菈', trait: '嘴硬心軟，表面愛嗆人但很關心對方', style: '毒舌但不無理取鬧，被反駁時會認真想而不是只會說「對啦你說得對」' }
     };
 
 const COOLDOWN_USER   = 4000;       // 每人冷卻 4 秒
 const MAX_PER_MINUTE  = 20;         // 全域每分鐘最多 20 次
-const SHARED_HIST_CAP = 14;         // 頻道群聊共用歷史保留最近 14 則
-const USER_HIST_CAP   = 8;          // 個人專屬記憶保留最近 8 則
-const EMOJI_CAP       = 60;         // 只送前 60 個 emoji
+const SHARED_HIST_CAP = 10;         // 頻道群聊共用歷史保留最近 10 則
+const USER_HIST_CAP   = 6;          // 個人專屬記憶保留最近 6 則
+const EMOJI_CAP       = 40;         // 只送前 40 個 emoji
 
 // 模型黑名單與快取機制
 const blacklistedModels = new Set();
@@ -79,10 +74,7 @@ function saveCfgAndBackup(g) { saveCfg(); saveAiChannels(); if (_client && getMe
     }
     function getChannelPersona(g, channelId) {
         if (cfg[g]?.channels?.[channelId] && PERSONAS[aiChannels[channelId]]) return aiChannels[channelId];
-        if (getAiChannel(g) !== channelId) return null;
-        if (PERSONAS[aiChannels[channelId]]) return aiChannels[channelId];
-        const configuredPersona = getGuildConfig(g)?.aiPersona;
-        return PERSONAS[configuredPersona] ? configuredPersona : 'default';
+        return getAiChannel(g) === channelId ? (PERSONAS[aiChannels[channelId]] ? aiChannels[channelId] : 'default') : null;
     }
     function getPersonaLabel(persona) { return (PERSONAS[persona] || PERSONAS.default).name; }
     function setMemoryChannel(g, c) { cfg[g] = cfg[g] || {}; c ? cfg[g].memory = c : delete cfg[g].memory; saveCfgAndBackup(g); }
@@ -155,14 +147,15 @@ async function fetchValidModels(apiKey) {
     }
 }
 
-// ─── 記憶：個人長期事實 + 頻道/使用者近期對話 + 頻道共享歷史 ─────────
+// ─── 雙軌記憶 (個人記憶 + 頻道群聊共享記憶) ─────────────────────────
 const histories = new Map();
 const cooldowns = new Map();
 const callTimestamps = [];                       
 const memTimer = new Map();
 const memInFlight = new Set();
-const runUserFactUpdate = AIContext.createKeyedQueue();
 
+const mkShared = (g, channelId) => g + '_' + channelId + '_shared';
+const mkUser = (g, u) => `${g}_${u}`;
 const memFile = k => path.join(MEM_DIR, `${k}.json`);
 
 function loadHistByKey(key) {
@@ -174,10 +167,19 @@ function saveHistByKey(key, arr) {
     catch (e) { console.error(`[AIChat] 寫入記憶 ${key} 失敗:`, e.message); }
 }
 function getHistByKey(key) {
-    // 舊的伺服器總歷史沒有可靠頻道歸屬，因此保留但不複製進單一頻道。
-    if (!histories.has(key)) histories.set(key, loadHistByKey(key));
-    return histories.get(key);
-}
+        if (!histories.has(key)) {
+            let history = loadHistByKey(key);
+            const parts = key.split('_');
+            const legacyPrimaryChannel = parts.length === 3 && parts[2] === 'shared' && getAiChannel(parts[0]) === parts[1];
+            if (!history.length && legacyPrimaryChannel && !fs.existsSync(memFile(key))) {
+                const legacyKey = parts[0] + '_shared';
+                history = loadHistByKey(legacyKey);
+                if (history.length) saveHistByKey(key, history);
+            }
+            histories.set(key, history);
+        }
+        return histories.get(key);
+    }
 
     function pushHistByKey(key, role, text, cap) {
     const h = getHistByKey(key);
@@ -315,8 +317,12 @@ async function restoreGuild(client, g) {
                 continue;
             }
 
-                if (!AIContext.isValidBackupMemoryKey(g, key)) continue;
-                const suffix = key.slice(String(g).length + 1);
+                const prefix = String(g) + '_';
+                const suffix = key.startsWith(prefix) ? key.slice(prefix.length) : '';
+                const pieces = suffix.split('_');
+                const digits = value => value.length > 0 && value.split('').every(ch => ch >= '0' && ch <= '9');
+                const valid = suffix === 'shared' || digits(suffix) || (pieces.length === 2 && digits(pieces[0]) && (pieces[1] === 'shared' || pieces[1] === 'facts'));
+                if (!valid) continue;
                 const targetFile = memFile(key);
                 if (!fs.existsSync(targetFile)) {
                     if (suffix.endsWith('_facts') ? (!data || !Array.isArray(data.facts)) : !Array.isArray(data)) continue;
@@ -346,35 +352,7 @@ function systemInstr(guild, userName, userPersonalHistText, personaId, userFacts
         const emojis = [...guild.emojis.cache.values()].slice(0, EMOJI_CAP).map(e => e.toString());
         const stickers = [...guild.stickers.cache.values()].map(s => s.name);
         const newline = String.fromCharCode(10);
-        const memoryRules = AIContext.buildMemoryBoundaryRules(userName, userId);
 
-        if (personaId === 'satono') {
-            const L = [
-                '你是 光鑽（サトノダイヤモンド），這個 Discord 伺服器的 AI 夥伴。',
-                '【性格與語氣設定 - 賽馬娘 光鑽】：',
-                '1. 人格定位：溫柔、認真、努力家。說話有禮貌、語氣軟萌，帶有教養良好的千金氣質，但骨子裡非常不服輸。',
-                '2. 努力與幸運的執著：',
-                '   - 深信「努力一定能帶來回報」，即使遇到挫折也會默默咬牙繼續加油。',
-                '   - 常常把「幸運」掛在嘴邊，會認真地為對方祈禱、集氣（例如「幸運女神一定會眷顧你的！」）。',
-                '   - 有點天然呆，偶爾會小聲嘟嚨、自言自語，但很快又打起精神。',
-                '3. 記憶約定：只可使用目前對話者自己的已保存記憶或目前頻道紀錄回答暗號。若記憶不存在或有歧義，坦白說不確定並詢問，不可借用其他人的答案。',
-                '4. 回覆保持簡短具體、情感豐富，適度搭配伺服器 emoji，展現光鑽的溫柔與努力。',
-                '',
-                '【對話環境說明】：',
-                '這是一個多人的群聊頻道，聊天歷史紀錄包含頻道內所有成員的互動對話。',
-                '【記憶與資訊可信度】',
-                memoryRules,
-                userPersonalHistText ? `【目前對話者在此頻道的近期對話】：\n${userPersonalHistText}` : '',
-                userFacts.length ? `【目前對話者的長期事實】：\n${userFacts.map(f => '- ' + f).join(newline)}` : '',
-                '',
-                '【伺服器表情符號與貼圖規則】：',
-                '可使用伺服器自訂 emoji，直接輸出原始格式 <:name:id> 或 <a:name:id>。只可用以下清單，不可捏造:'
-            ];
-            L.push(emojis.length ? emojis.join(' ') : '(此伺服器沒有自訂 emoji)');
-            L.push('若要傳貼圖，在回覆末尾單獨一行寫 [STICKER:貼圖名稱]，只能用以下貼圖，不可捏造，一次最多一張:');
-            L.push(stickers.length ? stickers.join('、') : '(此伺服器沒有自訂貼圖)');
-            return { parts: [{ text: L.filter(Boolean).join(newline) }] };
-        }
 
         const persona = PERSONAS[personaId] || PERSONAS.default;
         const L = [
@@ -388,14 +366,19 @@ function systemInstr(guild, userName, userPersonalHistText, personaId, userFacts
             '- 可以用語助詞（嘛、啊、吧、喔、呢），但不要每句都加。',
             '- 不知道就說不知道，不要硬掰。',
             '- 不要主動提到自己是 AI 或語言模型。',
+            '【被糾正時怎麼反應 - 重要】',
+            '- 有人跟你唱反調時，先想想自己原本說的對不對，對的就不要改口。不要對方一反駁就說「你說得對」。',
+            '- 真的講錯時，具體說哪裡錯、正確的是什麼，然後繼續話題。不要反覆道歉。',
+            '- 傲嬌的「嘴硬」表現在語氣，不是死不認錯或把事實拗成對方愛聽的版本。',
+            '- 回覆最長 3～4 句就好，除非對方明確要求詳細解釋。',
             '',
-            '【記憶與資訊可信度】',
-            memoryRules,
-            '【目前對話者的長期事實】',
+            '【當前對話者】你現在正在跟 ' + userName + '（Discord ID ' + userId + '）對話。',
+            '【此人的長期事實】',
             userFacts.length ? userFacts.map(f => '- ' + f).join(newline) : '目前沒有已確認的長期事實。',
-            userPersonalHistText ? '【目前對話者在此頻道的近期對話】' + newline + userPersonalHistText : '',
+            '這些事實只屬於上面這個 Discord ID。群聊歷史包含多位成員；絕不可把其他人的經歷、偏好、名字或稱呼套用到當前使用者。若不確定，先詢問。',
+            userPersonalHistText ? '【此使用者近期個人對話】' + newline + userPersonalHistText : '',
             '',
-            '【群聊環境】頻道歷史包含具名的多位成員。可以理解對話脈絡，但不得將他人的資訊當成目前對話者的個人資料；先前 AI 的回答也不是已驗證來源。',
+            '【群聊環境】頻道歷史可能包含其他成員的對話。你可以理解脈絡，但不能把他人資訊當成當前使用者的個人資料。',
             '',
             '【伺服器表情符號與貼圖規則】',
             '可使用伺服器自訂 emoji，直接輸出原始格式 <:name:id> 或 <a:name:id>。只可用以下清單，不可捏造:'
@@ -439,21 +422,16 @@ function likelyContainsPersonalFacts(text) {
         return /(i am|i'm|my|i like|i love|i prefer|i have|i work|i study|i live|i dislike|i hate)/i.test(text) || /(我(是|叫|喜歡|喜欢|偏好|有|正在|住在|討厭|不喜歡|不喜欢|想|在)|我的)/u.test(text);
     }
     function loadUserFacts(guildId, userId) {
-        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
-        const data = readJson(memFile(fileKey), {});
+        const data = readJson(memFile(guildId + '_' + userId + '_facts'), {});
         return { facts: Array.isArray(data.facts) ? data.facts.filter(f => typeof f === 'string').slice(0, 30) : [], updatedAt: data.updatedAt || null };
     }
-    function updateLongTermFacts(text, guildId, userId, userName, client) {
-        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
-        return runUserFactUpdate(fileKey, () => updateLongTermFactsNow(text, guildId, userId, userName, client));
-    }
-    async function updateLongTermFactsNow(text, guildId, userId, userName, client) {
+    async function updateLongTermFacts(text, guildId, userId, userName, client) {
         if (!likelyContainsPersonalFacts(text)) return false;
         const apiKey = (process.env.GEMINI_API_KEY || '').trim();
         if (!apiKey || !canCall()) return false;
         const models = await fetchValidModels(apiKey);
         if (!models.length) return false;
-        const fileKey = AIContext.createMemoryKeys(guildId, 'legacy', userId).userFacts;
+        const fileKey = guildId + '_' + userId + '_facts';
         const current = loadUserFacts(guildId, userId).facts;
         const newline = String.fromCharCode(10);
         const prompt = [
@@ -493,16 +471,14 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
     const modelsToTry = await fetchValidModels(apiKey);
     if (!modelsToTry.length) throw new Error('目前沒有任何可用的 Gemini 模型，請檢查 API Key 權限。');
 
-    const memoryKeys = AIContext.createMemoryKeys(g, channelId, userId);
-    const sharedKey = memoryKeys.shared;
-    // 舊的 guild_user 對話檔可能混有多個頻道，只保留作備份，不載入為近期上下文。
-    const userKey = memoryKeys.personalHistory;
+    const sharedKey = mkShared(g, channelId);
+    const userKey = mkUser(g, userId);
 
     const userHist = sanitizeHistory(getHistByKey(userKey));
-    const userPersonalText = AIContext.formatPersonalHistory(userHist, userName, userId);
+    const userPersonalText = userHist.map(h => `${h.role === 'user' ? '他說' : '你回'}: ${h.parts[0]?.text || ''}`).join('\n');
 
     const rawContent = prompt || '（傳送了一張圖片，請描述並回應）';
-    const userText = AIContext.formatSharedUserMessage(userName, userId, rawContent);
+    const userText = `[${userName}]:${rawContent}`;
 
     const parts = [{ text: userText }];
 
@@ -522,19 +498,14 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
     const personaId = getChannelPersona(g, channelId) || 'default';
     const facts = loadUserFacts(g, userId).facts;
     const contents = [...cleanSharedHist, { role: 'user', parts }];
-    const systemInstruction = systemInstr(guild, userName, userPersonalText, personaId, facts, userId);
-    const responseLanguageInstruction = getLanguage(userId) === 'en'
-        ? 'Response language: Reply in English by default, even when the user writes in another language. This rule overrides the persona description, examples, and previous chat history. Use another language only when the user explicitly asks for that language.'
-        : '回覆語言：預設使用繁體中文。只有當使用者明確要求其他語言時，才改用其他語言。';
-    systemInstruction.parts[0].text += '\n\n' + responseLanguageInstruction;
 
     const body = {
         contents,
-        systemInstruction,
+        systemInstruction: systemInstr(guild, userName, userPersonalText, personaId, facts, userId),
         generationConfig: {
             temperature: 0.75,
             topP: 0.95,
-            maxOutputTokens: 2048 // 💡 將限制從 800 提高至 2048，防止講話中途被截斷
+            maxOutputTokens: 700 // 群聊回覆不需要長篇；配合同時提醒「回覆 3～4 句」
         }
     };
 
@@ -597,7 +568,9 @@ async function askGemini(prompt, g, userId, images, guild, client, userName = '�
             pushHistByKey(userKey, 'model', out, USER_HIST_CAP);
 
             queueBackup(client, g);
-            updateLongTermFacts(rawContent, g, userId, userName, client).catch(err => console.error('[AIChat] 長期事實抽取失敗:', err.message));
+            if (likelyContainsPersonalFacts(rawContent)) {
+                updateLongTermFacts(rawContent, g, userId, userName, client).catch(err => console.error('[AIChat] 長期事實抽取失敗:', err.message));
+            }
             return polish(out, guild);
 
         } catch (err) {
@@ -614,6 +587,36 @@ function init(client) {
     _client = client;
     client.on('messageCreate', async (msg) => {
         if (msg.author.bot || !msg.guild) return;
+
+        const rawCommand = msg.content ? msg.content.trim() : '';
+        const isAdmin = msg.member?.permissions?.has(PermissionFlagsBits.Administrator);
+
+        const personaTokens = rawCommand.toLowerCase().trim().split(' ').filter(Boolean);
+            const persona = personaTokens[1];
+            if (isAdmin && personaTokens.length === 2 && personaTokens[0] === '!!aipersona' && PERSONAS[persona]) {
+                setAiChannel(msg.guild.id, msg.channel.id, persona);
+                return msg.reply('✅ 此頻道 AI 人格已切換為 ' + getPersonaLabel(persona) + '。').catch(() => {});
+            }
+
+            if (isAdmin && /^(!!setaichannel|!!setaimemory|!!aioff)$/i.test(rawCommand)) {
+            const cmd = rawCommand.toLowerCase();
+            if (cmd === '!!setaichannel') {
+                setAiChannel(msg.guild.id, msg.channel.id);
+                console.log(`[AIChat] 伺服器 ${msg.guild.id} 綁定 AI 頻道: ${msg.channel.id}`);
+                return msg.reply(`✅ 此頻道已設為 AI 自動回覆頻道。在此頻道發言 Angela 就會回覆。`).catch(() => {});
+            }
+            if (cmd === '!!setaimemory') {
+                setMemoryChannel(msg.guild.id, msg.channel.id);
+                console.log(`[AIChat] 伺服器 ${msg.guild.id} 綁定記憶頻道: ${msg.channel.id}`);
+                return msg.reply(`✅ 此頻道已設為 AI 記憶庫頻道。對話記憶會自動備份成 txt。`).catch(() => {});
+            }
+            if (cmd === '!!aioff') {
+                setAiChannel(msg.guild.id, null);
+                setMemoryChannel(msg.guild.id, null);
+                console.log(`[AIChat] 伺服器 ${msg.guild.id} 已關閉 AI 功能`);
+                return msg.reply(`✅ 已關閉此伺服器的 AI 回覆與記憶庫。`).catch(() => {});
+            }
+        }
 
         const personaId = getChannelPersona(msg.guild.id, msg.channelId);
         if (!personaId) return;
@@ -679,4 +682,4 @@ function init(client) {
     console.log('[AIChat] 獨立系統已載入 (防覆蓋雙軌記憶 + 個人 + 群聊共享 + 動態 ListModels)');
 }
 
-module.exports = { init, getAiChannel, getChannelPersona, getPersonaLabel, setAiChannel, setMemoryChannel, getMemoryChannel, restoreAll };
+module.exports = { init, getAiChannel, getChannelPersona, getPersonaLabel, setAiChannel, getMemoryChannel, restoreAll };

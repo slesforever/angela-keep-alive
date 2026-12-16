@@ -8,7 +8,6 @@ const {
     PermissionFlagsBits,
     ChannelType
 } = require('discord.js');
-const { localizeCommandData } = require('./GameSystem/LanguageSystem.js');
 
 const admin = PermissionFlagsBits.Administrator;
 const commands = [
@@ -32,14 +31,7 @@ const commands = [
     new SlashCommandBuilder().setName('gayrate').setDescription('男同指數').addUserOption(o => o.setName('target').setDescription('目標玩家')),
     new SlashCommandBuilder().setName('lesbianrate').setDescription('女同指數').addUserOption(o => o.setName('target').setDescription('目標玩家')),
     new SlashCommandBuilder().setName('join').setDescription('加入語音'),
-    new SlashCommandBuilder().setName('play').setDescription('播放 YouTube 影片或搜尋歌曲').addStringOption(o => o.setName('musiclink').setDescription('YouTube 影片連結或搜尋關鍵字').setRequired(true)),
-    new SlashCommandBuilder().setName('queue').setDescription('查看目前歌曲與完整待播順序'),
-    new SlashCommandBuilder().setName('skip').setDescription('略過目前歌曲'),
-    new SlashCommandBuilder().setName('pause').setDescription('暫停目前歌曲'),
-    new SlashCommandBuilder().setName('resume').setDescription('恢復播放目前歌曲'),
-    new SlashCommandBuilder().setName('loop').setDescription('設定目前播放佇列的循環模式')
-        .addStringOption(o => o.setName('mode').setDescription('循環模式').setRequired(true).addChoices(
-            { name: '關閉', value: 'off' }, { name: '單曲循環', value: 'track' }, { name: '整個佇列循環', value: 'queue' })),
+    new SlashCommandBuilder().setName('play').setDescription('播放 YouTube 或 SoundCloud 音樂（支援播放清單）').addStringOption(o => o.setName('musiclink').setDescription('音樂或播放清單連結').setRequired(true)),
     new SlashCommandBuilder().setName('leave').setDescription('離開語音'),
     new SlashCommandBuilder().setName('marry').setDescription('查看婚姻狀態或發送結婚請求')
         .addSubcommand(s => s.setName('status').setDescription('查看自己的婚姻狀態與配偶'))
@@ -79,6 +71,7 @@ const commands = [
         .addStringOption(o => o.setName('name').setDescription('稱號名稱')),
     new SlashCommandBuilder().setName('checkin').setDescription('每日簽到'),
     new SlashCommandBuilder().setName('randomlywifu').setDescription('從伺服器隨機抽一個人當你老婆（純娛樂）'),
+    new SlashCommandBuilder().setName('event').setDescription('限時活動').addStringOption(o => o.setName('type').setDescription('活動類型').setRequired(true).addChoices({ name: '聖誕信件', value: 'christmas' })),
     new SlashCommandBuilder().setName('whatsup').setDescription('看看伺服器現在正在發生什麼事'),
     new SlashCommandBuilder().setName('help').setDescription('顯示指令清單'),
 ].map(command => command.toJSON());
@@ -95,14 +88,13 @@ if (!token) {
 
     client.once(Events.ClientReady, async () => {
         try {
-            const localizedCommands = await localizeCommandData(commands);
             // 由登入後的 client.application.id 識別 App，
             // 不再要求另外設定 CLIENT_ID。
             await client.application.commands.set([]);
 
             let registeredGuilds = 0;
             for (const guild of client.guilds.cache.values()) {
-                await guild.commands.set(localizedCommands);
+                await guild.commands.set(commands);
                 registeredGuilds++;
             }
 

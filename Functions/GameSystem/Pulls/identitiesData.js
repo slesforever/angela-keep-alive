@@ -15,6 +15,10 @@ function T() {
 }
 
 // ─── 原始人格、E.G.O 與 異想體（Abnormality）清單 ─────────────────────────
+// ─── 賽季標記 ─────────────────────────────────────────
+// 每筆人格可加 season: N（N 為賽季編號）；沒有標記代表 season 0 = 常駐
+const DEFAULT_SEASON = 0;
+
 const identityRegistry = {
     'Color Fixer': [
         { name: "［殷紅迷霧］卡莉 / The Red Mist Kali" },
@@ -31,14 +35,14 @@ const identityRegistry = {
         { name: "[NULL] 這裡沒有任何東西 / theres nothing" },
         { name: "[Touhou Project] 芙蘭朵露·斯卡蕾特 / Flandre Scarlet" },
         { name: "[Touhou Project] 芙蘭朵露·蕾米莉亞 / Remilia Scarlet" },
-        { name: "[赤月の破片] Fragment of Chaos.", nameEn: 'Fragment of Chaos.' },
+        { name: "[赤月の破片] Fragment of Chaos." },
     ],
     '0000': [
         { name: "［竹帽］金 / Bamboo-hatted Kim" }, 
     ],
     '000': [
         
-        { name: "［次元撕裂者］李箱 / Dimension Shredder Yi Sang" },
+        { name: "［次元撕裂者］李箱 / Dimension Shredder Yi Sang", season: 8 },
         { name: "［黎明事務所 幫手］辛克萊 / Dawn Office Fixer Sinclair" },
         { name: "［黎明事務所 收尾人］浮士德 / Dawn Office Fixer Faust" },
         { name: "［黎明事務所 代表］格里高爾 / Dawn Office Rep Gregor" },
@@ -157,15 +161,17 @@ const identityRegistry = {
         { name: "［玫瑰扳手工坊 代理］羅佳 / Rosespanner Workshop Rep Rodion" },
         { name: "［Shi協會 東部3科］浮士德 / Shi Assoc. East Section 3 Faust" },
         { name: "［R.B. 廚師長］良秀 / R.B. Chef de Cuisine Ryōshū" },
-        { name: "［高級訂製服::紅櫻精品店］以實瑪利 / Haute Couture::Boutique du Rouge Ishmael" },
-        { name: "［高級訂製服::漆黑鞋履館］良秀 / Haute Couture::Le Noir Footwear Hall Ryōshū" },
-        { name: "［高級訂製服::修改店］羅佳 / Haute Couture::Alteration Shop Rodion" },
-        { name: "［高級訂製服::漆黑品牌經理］唐吉訶德 / Haute Couture::Le Noir Brand Manager Don Quixote" },
+        { name: "［高級訂製服::紅櫻精品店］以實瑪利 / Haute Couture::Boutique du Rouge Ishmael", season: 8 },
+        { name: "［高級訂製服::漆黑鞋履館］良秀 / Haute Couture::Le Noir Footwear Hall Ryōshū", season: 8 },
+        { name: "［高級訂製服::修改店］羅佳 / Haute Couture::Alteration Shop Rodion", season: 8 },
+        { name: "［高級訂製服::漆黑品牌經理］唐吉訶德 / Haute Couture::Le Noir Brand Manager Don Quixote", season: 8 },
         { name: "［楔事務所代表］奧提斯 / Wedge Office Representative Outis" },
         { name: "［楔事務所收尾人］堂吉訶德 / Wedge Office Fixer Don Quixote" },
         { name: "［楔事務所收尾人］辛克萊 / Wedge Office Fixer Sinclair" },
-        { name: "［高級訂製服::漆黑 3F 廣播室］鴻璐 / Haute Couture::Le Noir 3F Public Address Room Hong Lu" },
-        { name: "［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff" },
+        { name: "［高級訂製服::漆黑 3F 廣播室］鴻璐 / Haute Couture::Le Noir 3F Public Address Room Hong Lu", season: 8 },
+        { name: "［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff", season: 8 },
+        { name: "［高級訂製服::緋紅 緋紅之神］辛克萊 / Haute Couture::The Crimson God of Le Rouge Sinclair", season: 8 },
+        { name: "［高級訂製服::漆黑 B2F 紡巢］格里高爾 / Haute Couture::Le Noir B2F Skein Nest Gregor", season: 8 },
     ],
     '00': [
         { name: "［中指 小弟］默爾索 / Middle Brother Meursault" },
@@ -233,7 +239,7 @@ const identityRegistry = {
         { name: "［邊獄公司 罪人］格里高爾 / LCB Sinner Gregor" },
     ],
     'Egos': [
-    { name: "[ZAYIN] 烏鴉之眼 - 李箱 / [ZAYIN] Crow's Eye View - Yi Sang" },
+    { name: "[ZAYIN] 烏鴉之眼 - 李箱 / [ZAYIN] Crow's Eye View - Yi Sang", season: 0 },
     { name: "[ZAYIN] 往昔歲月 - 李箱 / [ZAYIN] Bygone Days - Yi Sang" },
     { name: "[TETH] 第四火焰 - 李箱 / [TETH] 4th Match Flame - Yi Sang" },
     { name: "[TETH] 願望石冢 - 李箱 / [TETH] Wishing Cairn - Yi Sang" },
@@ -526,13 +532,13 @@ function filterIdentities(rarity, keyword) {
 }
 
 // ─── 🎯 卡池設定檔 ──────────────────────────────────────────────
+// 每個卡池可用 season 指定賽季（0 = 常駐）；rateUp 為該池機率提升對象
 const BANNERS = {
     'wannight_10': {
         id: 'wannight_10',
+        season: 0,
         name: '第十次瓦夜 — 楔事務所',
         description: '第十次瓦夜（2026年11月12日開啟）。楔事務所代表奧提斯、楔事務所收尾人堂吉訶德 & 辛克萊同期登場！',
-        nameEn: 'Walpurgis Night 10 — Wedge Office',
-        descriptionEn: '10th Walpurgis Night (opened November 12, 2026): Wedge Office Representative Outis and Fixers Don Quixote and Sinclair debut together.',
         cost: { single: 0, ten: 0 },
         rateUp: {
             S3: [
@@ -546,15 +552,20 @@ const BANNERS = {
     },
     'season_haute_couture': {
         id: 'season_haute_couture',
-        name: '新賽季 — 高級訂製服',
-        description: '新賽季高級訂製服人格登場！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫，以及鴻璐 淚鋒之劍 E.G.O。',
-        nameEn: 'New Season — Haute Couture',
-        descriptionEn: 'New-season Haute Couture identities debut: Le Noir 3F Public Address Room Hong Lu, Le Rouge King of Needles and Thread Heathcliff, and Hong Lu’s The Sword Sharpened with Tears E.G.O.',
+        season: 8,
+        name: '第八賽季 — 高級訂製服',
+        description: '第八賽季（2026年9月17日開啟）高級訂製服人格機率提升！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫、緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德，以及鴻璐 淚鋒之劍 E.G.O 機率UP！',
         cost: { single: 0, ten: 0 },
         rateUp: {
             S3: [
                 '［高級訂製服::漆黑 3F 廣播室］鴻璐 / Haute Couture::Le Noir 3F Public Address Room Hong Lu',
                 '［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff',
+                '［高級訂製服::緋紅 緋紅之神］辛克萊 / Haute Couture::The Crimson God of Le Rouge Sinclair',
+                '［高級訂製服::漆黑 B2F 紡巢］格里高爾 / Haute Couture::Le Noir B2F Skein Nest Gregor',
+                '［高級訂製服::紅櫻精品店］以實瑪利 / Haute Couture::Boutique du Rouge Ishmael',
+                '［高級訂製服::漆黑鞋履館］良秀 / Haute Couture::Le Noir Footwear Hall Ryōshū',
+                '［高級訂製服::修改店］羅佳 / Haute Couture::Alteration Shop Rodion',
+                '［高級訂製服::漆黑品牌經理］唐吉訶德 / Haute Couture::Le Noir Brand Manager Don Quixote',
             ],
             EGOS: [
                 '［淚鋒之劍］鴻璐 / [HE] The Sword Sharpened with Tears - Hong Lu',
@@ -564,10 +575,9 @@ const BANNERS = {
     },
     'standard': {
         id: 'standard',
+        season: 0,
         name: '常駐提取 — 邊獄公司',
         description: '包含所有基礎人格與 E.G.O 的常駐提取卡池。',
-        nameEn: 'Standard Extraction — Limbus Company',
-        descriptionEn: 'The standard banner includes all base identities and E.G.O.',
         cost: { single: 0, ten: 0 },
         rateUp: { S3: [], EGOS: [], S2: [] }
     }

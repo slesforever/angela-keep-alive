@@ -11,6 +11,7 @@ const PartySystem     = require('./GameSystem/PartySystem.js');
 const BattleSystem    = require('./GameSystem/BattleSystem.js');
 const { handleGamble, handleSc, giveStarCoins } = require('./GameSystem/GamblingSystem.js');
 const { handleRank, handleLeaderboard, handleMonthlyLeaderboard, addXp, setLevelChannel } = require('./GameSystem/LevelSystem.js');
+const { getLanguage, setLanguage, languageName } = require('./GameSystem/LanguageSystem.js');
 const { broadcastAnnouncement, setAnnounceChannel } = require('./GameSystem/AnnounceSystem.js');
 const { handleGiveAllPlayers, handleGiveSinglePlayer } = require('./GameSystem/GiveAwaySystem.js');
 const { checkSteamUpdates, checkTwitterUpdates, checkYouTubeUpdates } = require('./LimbusNewscheck.js');
@@ -169,6 +170,11 @@ async function handleSlashCommands(client, interaction) {
             return handleGamble(client, interaction);
         }
 
+        if (commandName === 'language') {
+            const language = setLanguage(uid, interaction.options.getString('language'));
+            return interaction.reply({ content: language === 'en' ? '✅ Language set to English.' : '✅ 語言已設定為繁體中文。', ephemeral: true });
+        }
+
         // ─── 娛樂：男同/女同指數 ─────────────────────────────────
         if (commandName === 'gayrate') {
             const target = interaction.options.getUser('target') || user;
@@ -222,14 +228,11 @@ async function handleSlashCommands(client, interaction) {
             return interaction.reply({ content: `✅ 已加入語音頻道：**${voiceChannel.name}**` });
         }
 
-        if (MusicSystem.handlesCommand(commandName)) {
-            return MusicSystem.handleInteraction(client, interaction);
-        }
+        if (commandName === 'play') return MusicSystem.handlePlay(client, interaction);
 
         if (commandName === 'leave') {
             const connection = getVoiceConnection(interaction.guild.id);
             if (!connection) {
-                MusicSystem.stop(interaction.guild.id);
                 return interaction.reply({ content: '我現在沒有在任何語音頻道裡喔。', flags: MessageFlags.Ephemeral });
             }
             MusicSystem.stop(interaction.guild.id);
@@ -393,6 +396,9 @@ async function handleSlashCommands(client, interaction) {
             // ─── 伺服器近況 ────────────────────────────────────────
             if (commandName === 'whatsup') return ServerAwareness.handleWhatsUp(client, interaction);
 
+            // ─── 活動 ──────────────────────────────────────────────
+            if (commandName === 'event') return require('./GameSystem/ChristmasLetterSystem.js').handleEvent(client, interaction);
+
             // ─── 等級排行榜 ────────────────────────────────────────
             if (commandName === 'leaderboard') {
             return interaction.options?.getString('period') === 'month' ? handleMonthlyLeaderboard(client, interaction) : handleLeaderboard(client, interaction);
@@ -429,10 +435,10 @@ async function sendHelp(interaction) {
             { name: '🎰 賭博',              value: '`/gamble <金額>` — 下注 🌱 LightSeeds，50/50 勝負' },
             { name: '🎲 娛樂功能',           value: '`/gayrate` — 男同指數 ｜ `/lesbianrate` — 姬圈指數\n`/randomlywifu` — 從伺服器隨機抽一個人當老婆（純娛樂）' },
             { name: '👀 伺服器近況',          value: '`/whatsup` — 看看伺服器現在在聊什麼、誰在語音' },
-            { name: '🔊 音樂與語音',         value: '`/play` ｜ `/queue` ｜ `/skip` ｜ `/pause` ｜ `/resume` ｜ `/loop`\n`/join` ｜ `/leave` ｜ `/status`' },
+            { name: '🎄 活動',                value: '`/event` — 限時活動（目前：聖誕信件）' },
+            { name: '🔊 語音控制',           value: '`/join` ｜ `/leave` ｜ `/status`' },
             { name: '🏆 成就與任務', value: '`/achievements` ｜ `/dailyquest`' },
-            { name: '⚙️ 設定', value: '`/settings` — 個人語言偏好\n`/serversettings` — 管理員設定伺服器頻道與 AI' },
-            { name: '📰 社群檢測 (伺服器管理員)', value: '`/steam` ｜ `/tweet` ｜ `/youtube`' },
+            { name: '📰 社群檢測 (伺服器管理員)', value: '`/steam` ｜ `/tweet` ｜ `/youtube`\n`/setchannel` — 統一設定所有通知/功能頻道' },
             { name: '🛒 商城與抽獎', value: '`/shop` ｜ `/giveaway-create` ｜ `/giveaway-end`' },
             { name: '👑 最高主管特權 (Sles 專屬)', value: '`/givelightseeds` ｜ `/givefragments` ｜ `/givescrolls`\n`/givethreads` ｜ `/updaterewards` ｜ `/updatebuff`\n`/announce` — 全伺服器公告' }
         )
