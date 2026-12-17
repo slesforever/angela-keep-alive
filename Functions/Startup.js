@@ -326,7 +326,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('pull_limbuscompany')
         .setDescription(
-            '開啟 LightSeeds 提取介面'
+            'Open the LightSeeds extraction menu'
         ),
 
     // ─────────────────────────────────────
@@ -336,13 +336,13 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('pack_limbuscompany')
         .setDescription(
-            '查看 LC 主頁式背包與資源介面'
+            'View your inventory and resources'
         ),
 
     new SlashCommandBuilder()
         .setName('list_limbuscompany')
         .setDescription(
-            '查看當前卡池機率與清單（已修正顯示完整角色名稱）'
+            'View gacha pool rates and full item list'
         ),
 
     // ─────────────────────────────────────
@@ -352,13 +352,13 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('battle')
         .setDescription(
-            '選擇難度進入戰鬥並獲取 LightSeeds'
+            'Pick a difficulty and battle for LightSeeds'
         ),
 
     new SlashCommandBuilder()
         .setName('party')
         .setDescription(
-            '查看與管理出戰隊伍陣容'
+            'View and manage your battle team'
         ),
 
     // ─────────────────────────────────────
@@ -368,19 +368,19 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('sinner')
         .setDescription(
-            '查看罪人詳細資料與清單'
+            'View Sinner details and list'
         ),
 
     new SlashCommandBuilder()
         .setName('equip')
         .setDescription(
-            '更換罪人裝備與人格'
+            'Change Identity / equipment'
         ),
 
     new SlashCommandBuilder()
         .setName('threads')
         .setDescription(
-            '查詢當前持有絲線與資源'
+            'Check your Threads and resources'
         ),
 
     // ─────────────────────────────────────
@@ -390,7 +390,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('md')
         .setDescription(
-            '開啟或查看鏡光迷宮進度'
+            'Open or check Mirror Dungeon progress'
         ),
 
     // ─────────────────────────────────────
@@ -400,28 +400,28 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('rank')
         .setDescription(
-            '查看等級與 XP 進度'
+            'View your level and XP progress'
         )
         .addUserOption(
             opt =>
                 opt
                     .setName('target')
                     .setDescription(
-                        '查看其他玩家的等級（預設為自己）'
+                        'View another player\'s level (default: you)'
                     )
         ),
 
     new SlashCommandBuilder()
         .setName('language')
         .setDescription(
-            '選擇指令顯示語言'
+            'Choose the display language'
         )
         .addStringOption(
             opt =>
                 opt
                     .setName('language')
                     .setDescription(
-                        '語言'
+                        'Language'
                     )
                     .setRequired(true)
                     .addChoices(
@@ -443,21 +443,21 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('sc')
         .setDescription(
-            '🌟 Starcoins 經濟系統'
+            '🌟 Starcoins economy'
         )
         .addSubcommand(
             sub =>
                 sub
                     .setName('pay')
                     .setDescription(
-                        '支付 Starcoins 給其他玩家'
+                        'Pay Starcoins to another player'
                     )
                     .addUserOption(
                         opt =>
                             opt
                                 .setName('target')
                                 .setDescription(
-                                    '收款玩家'
+                                    'Recipient'
                                 )
                                 .setRequired(true)
                     )
@@ -466,7 +466,7 @@ const allSlashCommands = [
                             opt
                                 .setName('amount')
                                 .setDescription(
-                                    '支付金額'
+                                    'Amount to pay'
                                 )
                                 .setRequired(true)
                                 .setMinValue(1)
@@ -477,7 +477,7 @@ const allSlashCommands = [
                 sub
                     .setName('work')
                     .setDescription(
-                        '工作取得 Starcoins'
+                        'Work for Starcoins'
                     )
         )
         .addSubcommand(
@@ -485,27 +485,27 @@ const allSlashCommands = [
                 sub
                     .setName('bank')
                     .setDescription(
-                        '存入、提出或查看銀行 Starcoins'
+                        'Deposit, withdraw, or check bank Starcoins'
                     )
                     .addStringOption(
                         opt =>
                             opt
                                 .setName('action')
                                 .setDescription(
-                                    '銀行操作'
+                                    'Bank action'
                                 )
                                 .setRequired(true)
                                 .addChoices(
                                     {
-                                        name: '存錢',
+                                        name: '存錢 Deposit',
                                         value: 'deposit'
                                     },
                                     {
-                                        name: '拿錢',
+                                        name: '拿錢 Withdraw',
                                         value: 'withdraw'
                                     },
                                     {
-                                        name: '查看餘額',
+                                        name: '餘額 Balance',
                                         value: 'balance'
                                     }
                                 )
@@ -515,7 +515,7 @@ const allSlashCommands = [
                             opt
                                 .setName('amount')
                                 .setDescription(
-                                    '金額（存錢/拿錢時需要）'
+                                    'Amount (for deposit/withdraw)'
                                 )
                                 .setMinValue(1)
                     )
@@ -524,14 +524,14 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('gamble')
         .setDescription(
-            '使用 Starcoins 進行 50/50 賭博'
+            'Bet Starcoins on a 50/50 gamble'
         )
         .addIntegerOption(
             opt =>
                 opt
                     .setName('amount')
                     .setDescription(
-                        '下注金額（10–50000）'
+                        'Bet amount (10–50000)'
                     )
                     .setRequired(true)
                     .setMinValue(10)
@@ -545,28 +545,28 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('gayrate')
         .setDescription(
-            '測量目標的男同指數'
+            'Measure the target\'s gay rate'
         )
         .addUserOption(
             opt =>
                 opt
                     .setName('target')
                     .setDescription(
-                        '要測試的目標對象（預設為自己）'
+                        'Target to test (default: you)'
                     )
         ),
 
     new SlashCommandBuilder()
         .setName('lesbianrate')
         .setDescription(
-            '測量目標的女同指數'
+            'Measure the target\'s lesbian rate'
         )
         .addUserOption(
             opt =>
                 opt
                     .setName('target')
                     .setDescription(
-                        '要測試的目標對象（預設為自己）'
+                        'Target to test (default: you)'
                     )
         ),
 
@@ -577,49 +577,49 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('join')
         .setDescription(
-            '讓機器人加入你目前所在的語音頻道'
+            'Join your current voice channel'
         ),
 
     new SlashCommandBuilder()
         .setName('play')
-        .setDescription('播放 YouTube 或 SoundCloud 音樂（支援播放清單）')
-        .addStringOption(option => option.setName('musiclink').setDescription('音樂或播放清單連結').setRequired(true)),
+        .setDescription('Play music from YouTube or SoundCloud (playlists supported)')
+        .addStringOption(option => option.setName('musiclink').setDescription('Music or playlist URL').setRequired(true)),
 
     new SlashCommandBuilder()
         .setName('leave')
         .setDescription(
-            '讓機器人離開目前所在的語音頻道'
+            'Leave the current voice channel'
         ),
 
     new SlashCommandBuilder()
         .setName('marry')
-        .setDescription('查看婚姻狀態或發送結婚請求')
+        .setDescription('View marriage status or send a marriage request')
         .addSubcommand(o =>
             o
                 .setName('status')
-                .setDescription('查看自己的婚姻狀態與配偶')
+                .setDescription('View your marriage status and spouse')
         )
         .addSubcommand(o =>
             o
                 .setName('request')
-                .setDescription('向指定使用者發送結婚請求')
+                .setDescription('Send a marriage request to a user')
                 .addUserOption(user =>
                     user
                         .setName('target')
-                        .setDescription('選擇要結婚的使用者')
+                        .setDescription('User to marry')
                         .setRequired(true)
                 )
         ),
 
     new SlashCommandBuilder()
         .setName('divorce')
-        .setDescription('離婚；不選對象會顯示可選配偶')
-        .addUserOption(o => o.setName('target').setDescription('選擇要離婚的配偶').setRequired(false)),
+        .setDescription('Divorce; leave target empty to list spouses')
+        .addUserOption(o => o.setName('target').setDescription('Spouse to divorce').setRequired(false)),
 
     new SlashCommandBuilder()
         .setName('status')
         .setDescription(
-            '查看機器人目前的運行狀態'
+            'View the bot\'s current runtime status'
         ),
 
     // ─────────────────────────────────────
@@ -629,7 +629,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('help')
         .setDescription(
-            '顯示 Angela 系統全部斜線指令選單'
+            'Show all Angela slash commands'
         ),
 
     // ─────────────────────────────────────
@@ -639,7 +639,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('setchannel')
         .setDescription(
-            '伺服器管理員 設定 Angela 系統各項通知頻道'
+            'Admin: set Angela system notification channels'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -649,48 +649,48 @@ const allSlashCommands = [
                 option
                     .setName('type')
                     .setDescription(
-                        '請選擇要設定的頻道類型'
+                        'Channel type to set'
                     )
                     .setRequired(true)
                     .addChoices(
                         {
-                            name: '🟢 系統上線通知頻道',
+                            name: '🟢 系統上線通知 System online',
                             value: 'notify'
                         },
                         {
-                            name: '📢 Rate Up 抽卡公告頻道',
+                            name: '📢 Rate Up 公告 Gacha news',
                             value: 'rateup'
                         },
                         {
-                            name: '📰 新聞與社群動態頻道',
+                            name: '📰 新聞與社群 News & socials',
                             value: 'news'
                         },
                         {
-                            name: '⬆️ 升級公告頻道',
+                            name: '⬆️ 升級公告 Level-up',
                             value: 'level'
                         },
                         {
-                            name: '📣 Sles 公告接收頻道',
+                            name: '📣 Sles 公告 Announcements',
                             value: 'announce'
                         },
                         {
-                            name: '⭐ 星星榜頻道',
+                            name: '⭐ 星星榜 Starboard',
                             value: 'starboard'
                         },
                         {
-                            name: '📚 紀錄頻道',
+                            name: '📚 紀錄 Audit log',
                             value: 'audit'
                         },
                         {
-                            name: '🌐 翻譯輸出頻道',
+                            name: '🌐 翻譯輸出 Translation output',
                             value: 'translate-output'
                         },
                         {
-                            name: '🌐 切換翻譯來源頻道',
+                            name: '🌐 翻譯來源 Translation source',
                             value: 'translate-source'
                         },
-                        { name: '🤖 AI 自動回覆頻道', value: 'ai' },
-                        { name: '🧠 AI 記憶庫頻道', value: 'ai-memory' }
+                        { name: '🤖 AI 自動回覆 AI replies', value: 'ai' },
+                        { name: '🧠 AI 記憶庫 AI memory', value: 'ai-memory' }
                     )
         )
         .addChannelOption(
@@ -698,7 +698,7 @@ const allSlashCommands = [
                 option
                     .setName('target_channel')
                     .setDescription(
-                        '選擇目標文字頻道'
+                        'Target text channel'
                     )
                     .addChannelTypes(
                         ChannelType.GuildText
@@ -708,18 +708,18 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
             .setName('setaichannel')
-            .setDescription('將 AI 人格綁定至一個文字頻道')
+            .setDescription('Bind an AI persona to a text channel')
             .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-            .addStringOption(o => o.setName('persona').setDescription('此頻道使用的人格').setRequired(true).addChoices(
-                { name: 'Angela — 冷靜可靠', value: 'default' },
-                { name: '安潔菈 — 傲嬌但關心人', value: 'tsundere' }
+            .addStringOption(o => o.setName('persona').setDescription('Persona for this channel').setRequired(true).addChoices(
+                { name: 'Angela — 冷靜可靠 Calm & reliable', value: 'default' },
+                { name: '安潔菈 — 傲嬌 Tsundere', value: 'tsundere' }
             ))
-            .addChannelOption(o => o.setName('channel').setDescription('目標頻道（不選則使用目前頻道）').addChannelTypes(ChannelType.GuildText)),
+            .addChannelOption(o => o.setName('channel').setDescription('Target channel (defaults to current)').addChannelTypes(ChannelType.GuildText)),
 
         new SlashCommandBuilder()
             .setName('setstoragechannel')
         .setDescription(
-            '伺服器管理員 設定 Angela 設定資料的永久儲存頻道'
+            'Admin: set the permanent storage channel for Angela config data'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -731,7 +731,7 @@ const allSlashCommands = [
                         'target_channel'
                     )
                     .setDescription(
-                        '選擇一個只有管理員與 Angela 可見的文字頻道'
+                        'A text channel visible only to admins and Angela'
                     )
                     .addChannelTypes(
                         ChannelType.GuildText
@@ -742,7 +742,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('serverconfig')
         .setDescription(
-            '伺服器管理員 查看 Angela 目前儲存的頻道設定'
+            'Admin: view stored Angela channel settings'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -751,23 +751,23 @@ const allSlashCommands = [
      new SlashCommandBuilder()
         .setName('leaderboard')
         .setDescription(
-            '查看等級排行榜 TOP 10'
+            'View the level leaderboard TOP 10'
         )
         // period=month 可查看本月 XP 排行
-        .addStringOption(o => o.setName('period').setDescription('排行榜期間').addChoices({ name: '全部', value: 'all' }, { name: '本月', value: 'month' })),
+        .addStringOption(o => o.setName('period').setDescription('Leaderboard period').addChoices({ name: '全部 All time', value: 'all' }, { name: '本月 This month', value: 'month' })),
     
     new SlashCommandBuilder()
             .setName('achievements')
-            .setDescription('查看已解鎖與尚未解鎖的成就'),
+            .setDescription('View locked and unlocked achievements'),
 
         new SlashCommandBuilder()
             .setName('dailyquest')
-            .setDescription('查看每日與本小時任務'),
+            .setDescription('View daily and hourly quests'),
 
         new SlashCommandBuilder()
             .setName('steam')
         .setDescription(
-            '伺服器管理員 手動觸發 Steam 最新更新檢測'
+            'Admin: manually trigger Steam update check'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -776,7 +776,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('tweet')
         .setDescription(
-            '伺服器管理員 手動觸發 Twitter 最新推文檢測'
+            'Admin: manually trigger Twitter check'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -785,7 +785,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('youtube')
         .setDescription(
-            '伺服器管理員 手動觸發 YouTube 最新影片檢測'
+            'Admin: manually trigger YouTube video check'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -798,7 +798,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('announce')
         .setDescription(
-            '👑 Sles 專屬 向所有設定公告頻道的伺服器發送全域公告'
+            '👑 Sles only: broadcast a global announcement to all announcement channels'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -807,7 +807,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('givestarcoins')
         .setDescription(
-            '👑 Sles 專屬 發放 Starcoins'
+            '👑 Sles only: grant Starcoins'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -835,7 +835,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('takelightseeds')
         .setDescription(
-            '👑 Sles 專屬 扣除玩家 LightSeeds'
+            '👑 Sles only: deduct LightSeeds from a player'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -863,7 +863,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('givelightseeds')
         .setDescription(
-            '👑 Sles 專屬 發放 LightSeeds（可給個人或全伺服器）'
+            '👑 Sles only: grant LightSeeds (single player or everyone)'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -897,7 +897,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('givefragments')
         .setDescription(
-            '👑 Sles 專屬 發放人格碎片（可給個人或全伺服器）'
+            '👑 Sles only: grant Identity Fragments (single player or everyone)'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -931,7 +931,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('givescrolls')
         .setDescription(
-            '👑 Sles 專屬 發放抽卡券（可給個人或全伺服器）'
+            '👑 Sles only: grant Extraction Tickets (single player or everyone)'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -965,7 +965,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('givethreads')
         .setDescription(
-            '👑 Sles 專屬 發放絲線（可給個人或全伺服器）'
+            '👑 Sles only: grant Threads (single player or everyone)'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -999,7 +999,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('updaterewards')
         .setDescription(
-            '👑 Sles 專屬 更新全服獎勵設置'
+            '👑 Sles only: update global reward settings'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -1017,7 +1017,7 @@ const allSlashCommands = [
     new SlashCommandBuilder()
         .setName('updatebuff')
         .setDescription(
-            '👑 Sles 專屬 更新關卡獎勵倍率 Buff'
+            '👑 Sles only: update stage reward multiplier buff'
         )
         .setDefaultMemberPermissions(
             PermissionFlagsBits.Administrator
@@ -1032,37 +1032,37 @@ const allSlashCommands = [
                     .setRequired(true)
         ),
 
-    new SlashCommandBuilder().setName('shop').setDescription('開啟商城 UI'),
-    new SlashCommandBuilder().setName('shop-add').setDescription('Sles 專屬：上架商城商品')
-        .addStringOption(o => o.setName('name').setDescription('商品名稱').setRequired(true))
-        .addStringOption(o => o.setName('info').setDescription('商品資訊'))
-        .addIntegerOption(o => o.setName('lightseeds').setDescription('LightSeeds 價格').setMinValue(0))
-        .addIntegerOption(o => o.setName('starcoins').setDescription('StarCoins 價格').setMinValue(0))
-        .addIntegerOption(o => o.setName('minlevel').setDescription('最低等級').setMinValue(0))
-        .addIntegerOption(o => o.setName('stock').setDescription('庫存，不填代表無限').setMinValue(1))
+    new SlashCommandBuilder().setName('shop').setDescription('Open the shop UI'),
+    new SlashCommandBuilder().setName('shop-add').setDescription('👑 Sles only: add a shop item')
+        .addStringOption(o => o.setName('name').setDescription('Item name').setRequired(true))
+        .addStringOption(o => o.setName('info').setDescription('Item info'))
+        .addIntegerOption(o => o.setName('lightseeds').setDescription('LightSeeds price').setMinValue(0))
+        .addIntegerOption(o => o.setName('starcoins').setDescription('StarCoins price').setMinValue(0))
+        .addIntegerOption(o => o.setName('minlevel').setDescription('Minimum level').setMinValue(0))
+        .addIntegerOption(o => o.setName('stock').setDescription('Stock (empty = unlimited)').setMinValue(1))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    new SlashCommandBuilder().setName('shop-remove').setDescription('Sles 專屬：下架商城商品')
-        .addStringOption(o => o.setName('item_id').setDescription('商品 ID').setRequired(true))
+    new SlashCommandBuilder().setName('shop-remove').setDescription('👑 Sles only: remove a shop item')
+        .addStringOption(o => o.setName('item_id').setDescription('Item ID').setRequired(true))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    new SlashCommandBuilder().setName('shop-confirm').setDescription('Sles 專屬：確認商城序號已交付')
-        .addStringOption(o => o.setName('code').setDescription('購買序號').setRequired(true))
+    new SlashCommandBuilder().setName('shop-confirm').setDescription('👑 Sles only: confirm a purchase code was delivered')
+        .addStringOption(o => o.setName('code').setDescription('Purchase code').setRequired(true))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    new SlashCommandBuilder().setName('giveaway-create').setDescription('建立抽獎活動')
-        .addStringOption(o => o.setName('prize_name').setDescription('獎品名稱').setRequired(true))
-        .addIntegerOption(o => o.setName('winners').setDescription('抽出人數').setRequired(true).setMinValue(1).setMaxValue(20))
-        .addStringOption(o => o.setName('prize_info').setDescription('獎品資訊'))
-        .addIntegerOption(o => o.setName('max_participants').setDescription('最多參加人數').setMinValue(1).setMaxValue(10000))
-        .addIntegerOption(o => o.setName('min_level').setDescription('最低等級').setMinValue(0).setMaxValue(100))
-        .addIntegerOption(o => o.setName('entry_lightseeds').setDescription('參加扣除 LightSeeds').setMinValue(0))
-        .addIntegerOption(o => o.setName('entry_starcoins').setDescription('參加扣除 StarCoins').setMinValue(0))
-        .addIntegerOption(o => o.setName('prize_lightseeds').setDescription('得獎發放 LightSeeds').setMinValue(0))
-        .addIntegerOption(o => o.setName('prize_starcoins').setDescription('得獎發放 StarCoins').setMinValue(0))
-        .addIntegerOption(o => o.setName('duration').setDescription('持續分鐘').setMinValue(1).setMaxValue(10080))
+    new SlashCommandBuilder().setName('giveaway-create').setDescription('Create a giveaway (Admin)')
+        .addStringOption(o => o.setName('prize_name').setDescription('Prize name').setRequired(true))
+        .addIntegerOption(o => o.setName('winners').setDescription('Number of winners').setRequired(true).setMinValue(1).setMaxValue(20))
+        .addStringOption(o => o.setName('prize_info').setDescription('Prize info'))
+        .addIntegerOption(o => o.setName('max_participants').setDescription('Max participants').setMinValue(1).setMaxValue(10000))
+        .addIntegerOption(o => o.setName('min_level').setDescription('Minimum level').setMinValue(0).setMaxValue(100))
+        .addIntegerOption(o => o.setName('entry_lightseeds').setDescription('Entry cost: LightSeeds').setMinValue(0))
+        .addIntegerOption(o => o.setName('entry_starcoins').setDescription('Entry cost: StarCoins').setMinValue(0))
+        .addIntegerOption(o => o.setName('prize_lightseeds').setDescription('Prize: LightSeeds').setMinValue(0))
+        .addIntegerOption(o => o.setName('prize_starcoins').setDescription('Prize: StarCoins').setMinValue(0))
+        .addIntegerOption(o => o.setName('duration').setDescription('Duration in minutes').setMinValue(1).setMaxValue(10080))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
     new SlashCommandBuilder()
         .setName('giveaway-end')
-        .setDescription('提前結束抽獎')
-        .addStringOption(o => o.setName('id').setDescription('抽獎 ID').setRequired(true))
+        .setDescription('End a giveaway early')
+        .addStringOption(o => o.setName('id').setDescription('Giveaway ID').setRequired(true))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
     // ─────────────────────────────────────
@@ -1071,27 +1071,27 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('profile')
-        .setDescription('查看個人的完整資料（等級、統計、婚姻、稱號、自我介紹）')
-        .addUserOption(o => o.setName('target').setDescription('查看其他玩家的資料（預設為自己）')),
+        .setDescription('View your full profile (level, stats, marriage, title, bio)')
+        .addUserOption(o => o.setName('target').setDescription('View another player (default: you)')),
 
     new SlashCommandBuilder()
         .setName('updateprofile')
-        .setDescription('編輯你的個人資料（每天最多 2 次）')
-        .addStringOption(o => o.setName('bio').setDescription('自我介紹（最多 500 字）').setMaxLength(500))
-        .addStringOption(o => o.setName('origin').setDescription('經驗來源 — 你玩過什麼、從哪來（最多 300 字）').setMaxLength(300))
-        .addStringOption(o => o.setName('image_url').setDescription('背景圖片網址（banner，http/https 開頭）'))
-        .addAttachmentOption(o => o.setName('banner').setDescription('直接上傳背景橫幅圖片'))
-        .addStringOption(o => o.setName('title').setDescription('裝備稱號（留空卸下）')),
+        .setDescription('Edit your profile (2 times per day)')
+        .addStringOption(o => o.setName('bio').setDescription('Self-introduction (max 500 chars)').setMaxLength(500))
+        .addStringOption(o => o.setName('origin').setDescription('Your background (max 300 chars)').setMaxLength(300))
+        .addStringOption(o => o.setName('image_url').setDescription('Background image URL (banner, http/https)'))
+        .addAttachmentOption(o => o.setName('banner').setDescription('Upload a banner image directly'))
+        .addStringOption(o => o.setName('title').setDescription('Title to equip (leave empty to remove)')),
 
     new SlashCommandBuilder()
         .setName('title')
-        .setDescription('查看或裝備你的稱號')
-        .addStringOption(o => o.setName('action').setDescription('操作').setRequired(true).addChoices(
-            { name: '查看稱號列表', value: 'list' },
-            { name: '裝備稱號', value: 'equip' },
-            { name: '卸下稱號', value: 'unequip' },
+        .setDescription('View or equip your titles')
+        .addStringOption(o => o.setName('action').setDescription('Action').setRequired(true).addChoices(
+            { name: '查看列表 List', value: 'list' },
+            { name: '裝備 Equip', value: 'equip' },
+            { name: '卸下 Unequip', value: 'unequip' },
         ))
-        .addStringOption(o => o.setName('name').setDescription('要裝備的稱號名稱')),
+        .addStringOption(o => o.setName('name').setDescription('Title name to equip')),
 
     // ─────────────────────────────────────
     // 每日簽到
@@ -1099,7 +1099,7 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('checkin')
-        .setDescription('每日簽到，連續天數越多獎勵越豐厚'),
+        .setDescription('Daily check-in — longer streaks, better rewards'),
 
     // ─────────────────────────────────────
     // 娛樂：隨機老婆
@@ -1107,7 +1107,7 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('randomlywifu')
-        .setDescription('從伺服器隨機抽一個人當你老婆（純娛樂，跟結婚系統無關）'),
+        .setDescription('Randomly pick a server member as your waifu (just for fun)'),
 
     // ─────────────────────────────────
     // 活動
@@ -1115,15 +1115,22 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('event')
-        .setDescription('聖誕特別活動')
+        .setDescription('Limited-time events (Admin only)')
         .addStringOption(opt =>
             opt
                 .setName('type')
-                .setDescription('活動類型')
+                .setDescription('Event type')
                 .setRequired(true)
                 .addChoices(
-                    { name: '🎄 聖誕信件', value: 'christmas' }
+                    { name: '🎄 聖誕信件 Christmas Letters', value: 'christmas' },
+                    { name: '📜 信件歷史 Letter History', value: 'history' }
                 )
+        )
+        .addIntegerOption(opt =>
+            opt
+                .setName('page')
+                .setDescription('History page number (10 per page)')
+                .setMinValue(1)
         ),
 
     // ─────────────────────────────────────
@@ -1132,7 +1139,7 @@ const allSlashCommands = [
 
     new SlashCommandBuilder()
         .setName('whatsup')
-        .setDescription('看看伺服器現在正在發生什麼事（聊天動態、語音狀態）'),
+        .setDescription('See what is happening in the server right now (chat activity, voice)'),
 
 ];
 
@@ -2481,25 +2488,30 @@ client.once(
         );
 
         // ─────────────────────────────────────
-        // Presence
+        // Presence — Angela 隨機狀態輪播
         // ─────────────────────────────────────
 
-        client.user.setPresence({
-            status: 'idle',
+        try {
+            require('./AngelaStatusRotator.js').startStatusRotation(client);
+        } catch (err) {
+            console.error('[Status] 輪播啟動失敗:', err.message);
+            client.user.setPresence({
+                status: 'idle',
 
-            activities: [
-                {
-                    name:
-                        'customstatus',
+                activities: [
+                    {
+                        name:
+                            'customstatus',
 
-                    type:
-                        ActivityType.Custom,
+                        type:
+                            ActivityType.Custom,
 
-                    state:
-                        '羅蘭。我不能在這裡停下。哪怕這是一條沒有盡頭的荊棘之路，哪怕最後只能迎來毫無意義的毀滅……我也要親手為這長達百年的悲劇畫上句號'
-                }
-            ]
-        });
+                        state:
+                            '羅蘭。我不能在這裡停下。哪怕這是一條沒有盡頭的荊棘之路，哪怕最後只能迎來毫無意義的毀滅……我也要親手為這長達百年的悲劇畫上句號'
+                    }
+                ]
+            });
+        }
 
         // ─────────────────────────────────────
         // Discord 伺服器設定還原

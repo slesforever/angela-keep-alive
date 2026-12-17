@@ -16,9 +16,23 @@ This update covers the gacha pool system, AI chat, translation, and a brand-new 
 
 第八賽季補齊高級訂製服全系列人格：緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德等全部加入機率提升名單。
 
+新增「高級訂製服::漆黑 B3F 烘乾室」李箱（第八賽季），並加入高級訂製服卡池機率提升名單。
+
+兩個賽季卡池（高級訂製服、惜春活動 BokGak）的說明文字改為中英雙語，英文玩家也能看懂卡池內容。
+
 Gacha Pools & Season Tagging
 
 Added a season variable to mark every Identity with its season number (0 = standard pool), making future season grouping much easier.
+
+Added [Haute Couture::Le Noir B3F Drying Room] Yi Sang (Season 8) and put him on the Haute Couture banner's rate-up list.
+
+Both season banners (Haute Couture and BokGak event) now have bilingual Chinese/English descriptions, so English-speaking players can read the banner details too.
+
+---
+
+Christmas Letter Event (New)
+
+New /event command (currently: Christmas letters).
 
 Walpurgisnacht X (Wedge Office) and Season 8 (Haute Couture) are now two separate banners instead of sharing one.
 
@@ -41,6 +55,42 @@ New /event command (currently: Christmas letters).
 Write an anonymous letter, then starting December 25th open one letter per day written by someone else. You will never receive a duplicate from the same person. Opening a letter may reward Starcoins.
 
 The entire event is fully anonymous — no sender info, no receiver info.
+
+---
+
+活動指令與介面更新
+
+/event 現在只有伺服器管理員可以使用，一般成員無法開啟活動介面。
+
+新增 /event 信件歷史選項 — 只有管理員看得到每封信的作者是誰。平常大家看到的仍是匿名，但如果真的出事，管理員可以追溯是誰寫的。
+
+聖誕信件活動的整個介面（說明、按鈕、寫信視窗、開信、統計）全部改成中英雙語。
+
+所有斜線指令的簡介與選項說明改為英文（含活動選單的雙語選項），指令選單對英文玩家友善多了。
+
+Event Command & Interface Updates
+
+/event is now restricted to server administrators; regular members cannot open the event menu.
+
+New /event Letter History option — only admins can see who wrote each letter. Everyone else still sees fully anonymous letters, but admins can trace authorship if something goes wrong.
+
+The entire Christmas letter interface (info, buttons, write modal, opening, stats) is now bilingual Chinese/English.
+
+All slash command descriptions and option help texts are now in English (with bilingual menu options), making the command list friendly to English-speaking players.
+
+---
+
+Angela 隨機狀態輪播
+
+Angela 的 Discord 狀態改為隨機輪播台詞：日常對話 35%、伺服器互動 30%、冷淡幽默 20%、圖書館 10%、特殊台詞 5%。
+
+每 10 分鐘更換一次，不會連續出現相同台詞；特殊台詞出現後下一次回到普通台詞；深夜稍微偏向安靜類台詞。
+
+Angela Random Status Rotation
+
+Angela's Discord status now rotates through random lines: Daily 35%, Server Life 30%, Dry Humor 20%, Library 10%, Rare Lines 5%.
+
+The status refreshes every 10 minutes, never repeats the same line twice in a row, returns to normal lines after a rare one, and slightly favors quiet lines late at night.
 
 ---
 

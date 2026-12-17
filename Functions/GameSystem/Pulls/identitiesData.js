@@ -172,6 +172,7 @@ const identityRegistry = {
         { name: "［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff", season: 8 },
         { name: "［高級訂製服::緋紅 緋紅之神］辛克萊 / Haute Couture::The Crimson God of Le Rouge Sinclair", season: 8 },
         { name: "［高級訂製服::漆黑 B2F 紡巢］格里高爾 / Haute Couture::Le Noir B2F Skein Nest Gregor", season: 8 },
+        { name: "［高級訂製服::漆黑 B3F 烘乾室］李箱 / Haute Couture::Le Noir B3F Drying Room Yi Sang", season: 8 },
         { name: "［黑獸-巳 魁首］默爾索 / Heishou Pack - Si Branch Adept Meursault", season: 8 },
         { name: "［醉手夜客］辛克萊 / Night Drifter of the Drunken Palm Sinclair", season: 8 },
     ],
@@ -540,8 +541,8 @@ const BANNERS = {
     'season_haute_couture': {
         id: 'season_haute_couture',
         season: 8,
-        name: '第八賽季 — 高級訂製服',
-        description: '第八賽季高級訂製服人格機率提升！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫、緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德，以及鴻璐 淚鋒之劍 E.G.O 機率UP！',
+        name: '第八賽季 — 高級訂製服 / Season 8 — Haute Couture',
+        description: '第八賽季高級訂製服人格機率提升！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫、緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、漆黑 B3F 烘乾室李箱、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德，以及鴻璐 淚鋒之劍 E.G.O 機率UP！\nSeason 8 Haute Couture identity rate-up! Le Noir 3F Public Address Room Hong Lu, Le Rouge King of Needles and Thread Heathcliff, The Crimson God of Le Rouge Sinclair, Le Noir B2F Skein Nest Gregor, Le Noir B3F Drying Room Yi Sang, Boutique du Rouge Ishmael, Le Noir Footwear Hall Ryōshū, Alteration Shop Rodion, Le Noir Brand Manager Don Quixote, plus Hong Lu [HE] The Sword Sharpened with Tears E.G.O rate UP!',
         cost: { single: 0, ten: 0 },
         rateUp: {
             S3: [
@@ -549,6 +550,7 @@ const BANNERS = {
                 '［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff',
                 '［高級訂製服::緋紅 緋紅之神］辛克萊 / Haute Couture::The Crimson God of Le Rouge Sinclair',
                 '［高級訂製服::漆黑 B2F 紡巢］格里高爾 / Haute Couture::Le Noir B2F Skein Nest Gregor',
+                '［高級訂製服::漆黑 B3F 烘乾室］李箱 / Haute Couture::Le Noir B3F Drying Room Yi Sang',
                 '［高級訂製服::紅櫻精品店］以實瑪利 / Haute Couture::Boutique du Rouge Ishmael',
                 '［高級訂製服::漆黑鞋履館］良秀 / Haute Couture::Le Noir Footwear Hall Ryōshū',
                 '［高級訂製服::修改店］羅佳 / Haute Couture::Alteration Shop Rodion',
@@ -563,8 +565,8 @@ const BANNERS = {
     'season_spring_cultivation': {
         id: 'season_spring_cultivation',
         season: 8,
-        name: '惜春活動 BokGak — 第八賽季',
-        description: '惜春活動 BokGak（2026年12月10日開啟）。黑獸-巳魁首默爾索、醉手夜客辛克萊，以及汚血泣淚以實瑪利 E.G.O 機率UP！',
+        name: '惜春活動 BokGak — 第八賽季 / Season 8 BokGak Event',
+        description: '惜春活動 BokGak（2026年12月10日開啟）。黑獸-巳魁首默爾索、醉手夜客辛克萊，以及汚血泣淚以實瑪利 E.G.O 機率UP！\nBokGak Event (opens December 10, 2026). Heishou Pack - Si Branch Adept Meursault, Night Drifter of the Drunken Palm Sinclair, and Ishmael [WAW] Tears of the Tarnished Blood E.G.O rate UP!',
         cost: { single: 0, ten: 0 },
         rateUp: {
             S3: [
