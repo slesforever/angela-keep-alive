@@ -31,9 +31,11 @@ function isAfterChristmas() {
     return taipei.getMonth() + 1 === OPEN_MONTH && taipei.getDate() >= OPEN_DAY
         || (taipei.getMonth() + 1 > OPEN_MONTH);
 }
+const SUPER_ADMIN_ID = '1330463890122735642';
+
 function isAdmin(interaction) {
     return interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)
-        || interaction.user.id === (process.env.SUPER_ADMIN_ID || '');
+        || interaction.user.id === SUPER_ADMIN_ID;
 }
 function denyAdmin(interaction) {
     return interaction.reply({
@@ -112,7 +114,8 @@ async function showHistory(client, interaction) {
     const lettersNewestFirst = gd.letters.slice().reverse();
     const PAGE_SIZE = 10;
     const totalPages = Math.max(1, Math.ceil(lettersNewestFirst.length / PAGE_SIZE));
-    const page = Math.min(Math.max(1, parseInt(interaction.options?.getString('page'), 10) || 1), totalPages);
+    const pageOpt = interaction.options?.getInteger?.('page');
+    const page = Math.min(Math.max(1, pageOpt || 1), totalPages);
     const start = (page - 1) * PAGE_SIZE;
 
     const lines = lettersNewestFirst.slice(start, start + PAGE_SIZE).map((l, i) => {

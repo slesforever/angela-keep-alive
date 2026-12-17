@@ -2678,29 +2678,47 @@ client.once(
 
             try {
 
-                const channel =
-                    await client.channels
-                        .fetch(
-                            config.notifyChannelId
+                // 上線通知一天最多發一次，避免每次重啟都洗版
+                const noticePath = path.join(BASE_DATA_DIR, 'last-online-notice.json');
+                let lastNotice = 0;
+                try {
+                    lastNotice = JSON.parse(fs.readFileSync(noticePath, 'utf8')).ts || 0;
+                } catch {}
+
+                if (Date.now() - lastNotice < 24 * 60 * 60 * 1000) {
+                    console.log('[Startup] 上線通知 24 小時內已發送過，略過以避免洗版');
+                } else {
+
+                    const channel =
+                        await client.channels
+                            .fetch(
+                                config.notifyChannelId
+                            );
+
+                    if (channel) {
+
+                        await channel.send({
+                            embeds: [
+                                new EmbedBuilder()
+                                    .setTitle(
+                                        ' Angela 上線了'
+                                    )
+                                    .setColor(
+                                        0x00b4d8
+                                    )
+                                    .setDescription(
+                                        '我回來了，有什麼事就找我吧。'
+                                    )
+                                    .setTimestamp()
+                            ]
+                        });
+
+                        fs.writeFileSync(
+                            noticePath,
+                            JSON.stringify({ ts: Date.now() }),
+                            'utf8'
                         );
-
-                if (channel) {
-
-                    await channel.send({
-                        embeds: [
-                            new EmbedBuilder()
-                                .setTitle(
-                                    ' Angela 上線了'
-                                )
-                                .setColor(
-                                    0x00b4d8
-                                )
-                                .setDescription(
-                                    '我回來了，有什麼事就找我吧。'
-                                )
-                                .setTimestamp()
-                        ]
-                    });
+                    }
                 }
 
             } catch (err) {
