@@ -1,6 +1,10 @@
 // Functions/GameSystem/ChristmasLetterSystem.js
 // 聖誕信件活動：匿名寫信 → 12/25 起每日可開一封（別人寫的匿名信）
 // Christmas Letter Event: anonymous letters → one open per day from Dec 25
+//
+// 修正：module.exports 漏了 handleWriteSubmit（以及 handleOpenLetter / handleStats / showEventHome / showWriteModal），
+//       導致 Startup.js 呼叫 ChristmasLetterSystem.handleWriteSubmit 時噴 TypeError。
+//       覆蓋 Functions/GameSystem/ChristmasLetterSystem.js 即可。
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -240,6 +244,7 @@ async function handleOpenLetter(client, interaction) {
     // 隨機挑一封（不自動排除我認識的人，保持驚喜）
     const idx = Math.floor(Math.random() * pool.length);
     const letter = pool[idx];
+    if (!Array.isArray(letter.openedBy)) letter.openedBy = [];
     letter.openedBy.push(interaction.user.id);
     myOpened[today] = { letterId: letter.id, authorId: letter.authorId, openedAt: new Date().toISOString() };
     gd.opened[interaction.user.id] = myOpened;
@@ -316,4 +321,14 @@ function showWriteModal(client, interaction) {
     return interaction.showModal(modal);
 }
 
-module.exports = { handleEvent, handleButton, handleHistoryButton, isAdmin };
+module.exports = {
+    handleEvent,
+    handleButton,
+    handleHistoryButton,
+    handleWriteSubmit,
+    handleOpenLetter,
+    handleStats,
+    showEventHome,
+    showWriteModal,
+    isAdmin
+};
