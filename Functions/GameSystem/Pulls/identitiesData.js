@@ -172,6 +172,8 @@ const identityRegistry = {
         { name: "［高級訂製服::緋紅 針線之王］希斯克利夫 / Haute Couture::Le Rouge King of Needles and Thread Heathcliff", season: 8 },
         { name: "［高級訂製服::緋紅 緋紅之神］辛克萊 / Haute Couture::The Crimson God of Le Rouge Sinclair", season: 8 },
         { name: "［高級訂製服::漆黑 B2F 紡巢］格里高爾 / Haute Couture::Le Noir B2F Skein Nest Gregor", season: 8 },
+        { name: "［黑獸-巳 魁首］默爾索 / Heishou Pack - Si Branch Adept Meursault", season: 8 },
+        { name: "［醉手夜客］辛克萊 / Night Drifter of the Drunken Palm Sinclair", season: 8 },
     ],
     '00': [
         { name: "［中指 小弟］默爾索 / Middle Brother Meursault" },
@@ -363,6 +365,7 @@ const identityRegistry = {
     { name: "[WAW] 無光榮輝 - 格里高爾 / [WAW] Unbrilliant Glory - Gregor" },
     { name: "[TETH] 租借申請 - 格里高爾 / [TETH] Move-in Reg - Gregor" },
     { name: "［淚鋒之劍］鴻璐 / [HE] The Sword Sharpened with Tears - Hong Lu" },
+    { name: "[WAW] 汚血泣淚 - 以實瑪利 / [WAW] Tears of the Tarnished Blood [汚血泣淚] - Ishmael", season: 8 },
 ],
     'ABN_ZAYIN': [
     /* 腦葉公司 原版 */
@@ -534,27 +537,11 @@ function filterIdentities(rarity, keyword) {
 // ─── 🎯 卡池設定檔 ──────────────────────────────────────────────
 // 每個卡池可用 season 指定賽季（0 = 常駐）；rateUp 為該池機率提升對象
 const BANNERS = {
-    'wannight_10': {
-        id: 'wannight_10',
-        season: 0,
-        name: '第十次瓦夜 — 楔事務所',
-        description: '第十次瓦夜（2026年11月12日開啟）。楔事務所代表奧提斯、楔事務所收尾人堂吉訶德 & 辛克萊同期登場！',
-        cost: { single: 0, ten: 0 },
-        rateUp: {
-            S3: [
-                '［楔事務所代表］奧提斯 / Wedge Office Representative Outis',
-                '［楔事務所收尾人］堂吉訶德 / Wedge Office Fixer Don Quixote',
-                '［楔事務所收尾人］辛克萊 / Wedge Office Fixer Sinclair',
-            ],
-            EGOS: [],
-            S2: []
-        }
-    },
     'season_haute_couture': {
         id: 'season_haute_couture',
         season: 8,
         name: '第八賽季 — 高級訂製服',
-        description: '第八賽季（2026年9月17日開啟）高級訂製服人格機率提升！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫、緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德，以及鴻璐 淚鋒之劍 E.G.O 機率UP！',
+        description: '第八賽季高級訂製服人格機率提升！漆黑 3F 廣播室鴻璐、緋紅針線之王希斯克利夫、緋紅之神辛克萊、漆黑 B2F 紡巢格里高爾、紅櫻精品店以實瑪利、漆黑鞋履館良秀、修改店羅佳、漆黑品牌經理唐吉訶德，以及鴻璐 淚鋒之劍 E.G.O 機率UP！',
         cost: { single: 0, ten: 0 },
         rateUp: {
             S3: [
@@ -569,6 +556,23 @@ const BANNERS = {
             ],
             EGOS: [
                 '［淚鋒之劍］鴻璐 / [HE] The Sword Sharpened with Tears - Hong Lu',
+            ],
+            S2: []
+        }
+    },
+    'season_spring_cultivation': {
+        id: 'season_spring_cultivation',
+        season: 8,
+        name: '惜春活動 BokGak — 第八賽季',
+        description: '惜春活動 BokGak（2026年12月10日開啟）。黑獸-巳魁首默爾索、醉手夜客辛克萊，以及汚血泣淚以實瑪利 E.G.O 機率UP！',
+        cost: { single: 0, ten: 0 },
+        rateUp: {
+            S3: [
+                '［黑獸-巳 魁首］默爾索 / Heishou Pack - Si Branch Adept Meursault',
+                '［醉手夜客］辛克萊 / Night Drifter of the Drunken Palm Sinclair',
+            ],
+            EGOS: [
+                '[WAW] 汚血泣淚 - 以實瑪利 / [WAW] Tears of the Tarnished Blood [汚血泣淚] - Ishmael',
             ],
             S2: []
         }

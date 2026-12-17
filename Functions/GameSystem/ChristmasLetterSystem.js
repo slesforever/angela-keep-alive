@@ -33,7 +33,7 @@ function isAfterChristmas() {
 
 // ─── /event 指令入口 ─────────────────────────────────────────────
 async function handleEvent(client, interaction) {
-    const sub = interaction.options?.getSubcommand?.() || 'christmas';
+    const sub = interaction.options?.getString('type') || 'christmas';
     if (sub === 'christmas') return showEventHome(client, interaction);
     return showEventHome(client, interaction);
 }
