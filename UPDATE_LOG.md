@@ -8,6 +8,20 @@ This update covers the gacha pool system, AI chat, translation, and a brand-new 
 
 ---
 
+聖誕信件統計修正與開信紀錄
+
+修正統計頁「今日開信」判斷錯誤的問題（明明開過卻顯示還沒開）— 原因是開信紀錄跟判斷「今天」用了不同時區，現在統一用台北時間。
+
+活動介面新增「📧 我開過的信」按鈕 — 可以回顧自己開過的每一封信的內容（分頁顯示，每頁 5 封，作者仍維持匿名）。
+
+Christmas Letter Stats Fix & Letter Archive
+
+Fixed the "Opened today?" stat showing "not yet" even after opening a letter — the open record and the "today" check used different timezones; both now use Taipei time.
+
+Added a "📧 Letters I Opened" button to the event menu — revisit the content of every letter you have opened (paginated, 5 per page, authors stay anonymous).
+
+---
+
 卡池系統與賽季分類
 
 新增 season 變數，每個人格現在都標記所屬賽季（0 = 常駐），之後新賽季可以直接用數字歸類，不再全部混在一起。
