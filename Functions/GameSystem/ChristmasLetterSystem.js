@@ -286,6 +286,7 @@ async function handleStats(client, interaction) {
     const myOpenedMap = gd.opened[interaction.user.id] || {};
     const myOpened = Object.values(myOpenedMap);
     const openedToday = !!myOpenedMap[todayKey()];
+    const serverOpens = Object.values(gd.opened).reduce((sum, u) => sum + Object.keys(u || {}).length, 0);
     const embed = new EmbedBuilder()
         .setColor(0x8e44ad)
         .setTitle('📊 你的聖誕信件統計 Your Christmas Letter Stats')
@@ -293,6 +294,7 @@ async function handleStats(client, interaction) {
             { name: '✉️ 你寫了 Letters written', value: `${myLetters}`, inline: true },
             { name: '🎁 你開了 Letters opened', value: `${myOpened.length}`, inline: true },
             { name: '📬 伺服器總數 Server total', value: `${gd.letters.length}`, inline: true },
+            { name: '🌟 全伺服器開信次數 Server-wide opens', value: `${serverOpens}`, inline: true },
             { name: '📅 今日開信 Opened today?', value: openedToday
                 ? '已開過，明天再來 / Done — back tomorrow'
                 : '還沒開，快去開！ / Not yet — go open one!', inline: false }
