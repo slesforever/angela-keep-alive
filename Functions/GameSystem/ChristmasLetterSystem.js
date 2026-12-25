@@ -329,7 +329,10 @@ function showWriteModal(client, interaction) {
 }
 
 // 看自己開過的信（內容維持匿名，只顯示日期）
+// 活動主畫面（xmas_myopened）用隐藏回覆另開新訊息，不覆蓋原本介面；
+// 翻頁按鈕（xmas_myopened_N）只存在於隐藏訊息上，直接更新該訊息
 async function showMyOpenedLetters(client, interaction, page) {
+    const isPaging = interaction.isButton() && interaction.customId !== 'xmas_myopened';
     const all = readAll();
     const gd = guildData(all, interaction.guild.id);
     const myOpenedMap = gd.opened[interaction.user.id] || {};
@@ -340,7 +343,7 @@ async function showMyOpenedLetters(client, interaction, page) {
             .setColor(0x8e44ad)
             .setTitle('📧 我開過的信 Letters I Opened')
             .setDescription('你還沒有開過任何信。 12 月 25 日開始每天可以開一封！\nYou have not opened any letters yet. Starting December 25, one per day!');
-        if (interaction.isButton()) return interaction.update({ embeds: [empty], components: [] });
+        if (isPaging) return interaction.update({ embeds: [empty], components: [] });
         return interaction.reply({ embeds: [empty], flags: MessageFlags.Ephemeral });
     }
 
@@ -372,7 +375,7 @@ async function showMyOpenedLetters(client, interaction, page) {
         new ButtonBuilder().setCustomId(`xmas_myopened_${cur - 1}`).setLabel('◀ 上一頁 Prev').setStyle(ButtonStyle.Secondary).setDisabled(cur <= 1),
         new ButtonBuilder().setCustomId(`xmas_myopened_${cur + 1}`).setLabel('下一頁 Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(cur >= totalPages)
     );
-    if (interaction.isButton()) return interaction.update({ embeds: [embed], components: [row] });
+    if (isPaging) return interaction.update({ embeds: [embed], components: [row] });
     return interaction.reply({ embeds: [embed], components: [row], flags: MessageFlags.Ephemeral });
 }
 
