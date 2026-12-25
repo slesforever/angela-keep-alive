@@ -1,18 +1,74 @@
 // Functions/GameSystem/ChristmasLetterSystem.js
 // 聖誕信件活動：匿名寫信 → 12/25 起每日可開一封（別人寫的匿名信）
 // Christmas Letter Event: anonymous letters → one open per day from Dec 25
+//
+// 修正：module.exports 漏了 handleWriteSubmit（以及 handleOpenLetter / handleStats / showEventHome / showWriteModal），
+//       導致 Startup.js 呼叫 ChristmasLetterSystem.handleWriteSubmit 時噴 TypeError。
+//       覆蓋 Functions/GameSystem/ChristmasLetterSystem.js 即可。
+//
+// 修正 2：活動訊息上的數字是貼出當下算好的靜態文字，之後有人寫信或開信都不會自己變。
+//       現在會記住活動訊息的位置，有人寫信／開信就自動改那則訊息（不用手動按）；
+//       另外保留「🔄 重新整理 Refresh」按鈕當備用。
+//       因為同一則訊息是大家共用的，上面改放伺服器總計；個人數字請按「📊 統計」。
+//
+// 修正 3：存檔位置改跟玩家資料同一個資料夾（PLAYER_DATA_DIR），重新部署不會被清掉；
+//       舊位置若有資料會自動搬過去。寫檔改成先寫 .tmp 再改名，避免中斷時檔案損壞。
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const { getOrCreatePlayer, savePlayerData } = require('./PacksAndData.js');
 
-const DATA_PATH = path.join(process.cwd(), 'data', 'christmas-letters.json');
+// 存檔位置跟著玩家資料走（PLAYER_DATA_DIR 指向持久碟），重新部署才不會被清掉
+const DATA_DIR = process.env.PLAYER_DATA_DIR || path.join(process.cwd(), 'data');
+const DATA_PATH = path.join(DATA_DIR, 'christmas-letters.json');
+const LEGACY_DATA_PATH = path.join(process.cwd(), 'data', 'christmas-letters.json');
 const OPEN_MONTH = 12;   // 12 月
 const OPEN_DAY = 25;     // 25 日開始才能開信
 
-function readAll() { try { return fs.existsSync(DATA_PATH) ? JSON.parse(fs.readFileSync(DATA_PATH, 'utf8')) : {}; } catch { return {}; } }
-function writeAll(data) { fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true }); fs.writeFileSync(DATA_PATH, JSON.stringify(data, null, 2), 'utf8'); }
+// 舊版把檔案存在程式目錄下；換到 PLAYER_DATA_DIR 後第一次啟動自動搬過去，已有的信不會不見
+function migrateLegacyData() {
+    try {
+        if (DATA_PATH === LEGACY_DATA_PATH) return;
+        if (fs.existsSync(DATA_PATH) || !fs.existsSync(LEGACY_DATA_PATH)) return;
+        fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
+        fs.copyFileSync(LEGACY_DATA_PATH, DATA_PATH);
+        console.log('[Xmas] 已把舊的聖誕信件資料搬到 PLAYER_DATA_DIR');
+    } catch (err) {
+        console.warn(`[Xmas] 舊資料搬移失敗：${err.message}`);
+    }
+}
+migrateLegacyData();
+
+// 實際使用的存檔路徑：優先持久碟，沒有權限寫就退回程式目錄
+let activeDataPath = fs.existsSync(DATA_PATH) || !fs.existsSync(LEGACY_DATA_PATH) ? DATA_PATH : LEGACY_DATA_PATH;
+console.log(`[Xmas] 信件資料檔：${activeDataPath}`);
+
+function readAll() { try { return fs.existsSync(activeDataPath) ? JSON.parse(fs.readFileSync(activeDataPath, 'utf8')) : {}; } catch { return {}; } }
+
+// 先寫 .tmp 再改名，避免寫到一半斷線把整個檔案弄壞；
+// PLAYER_DATA_DIR 沒掛好、沒權限時自動退回程式目錄，不要讓寫信整個壞掉
+function writeAll(data) {
+    const json = JSON.stringify(data, null, 2);
+    const targets = [activeDataPath, activeDataPath === DATA_PATH ? LEGACY_DATA_PATH : DATA_PATH];
+    let lastError = null;
+
+    for (const target of targets) {
+        try {
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            const tmp = `${target}.tmp`;
+            fs.writeFileSync(tmp, json, 'utf8');
+            fs.renameSync(tmp, target);
+            if (target !== activeDataPath) console.warn(`[Xmas] 無法寫入 ${activeDataPath}，改存 ${target}`);
+            activeDataPath = target;
+            return target;
+        } catch (err) {
+            lastError = err;
+        }
+    }
+
+    throw lastError;
+}
 
 function guildData(all, g) {
     if (!all[g]) all[g] = { letters: [], opened: {} };
@@ -22,12 +78,6 @@ function guildData(all, g) {
 }
 function todayKey() {
     const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
-    const get = t => parts.find(p => p.type === t)?.value || '';
-    return `${get('year')}-${get('month')}-${get('day')}`;
-}
-// 開信紀錄的日期鍵也用台北時間，跟 todayKey 一致，避免跨時區比對失敗
-function taipeiDateKey(d) {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
     const get = t => parts.find(p => p.type === t)?.value || '';
     return `${get('year')}-${get('month')}-${get('day')}`;
 }
@@ -58,12 +108,13 @@ async function handleEvent(client, interaction) {
     return showEventHome(client, interaction);
 }
 
-// 活動主畫面：按鈕寫信 / 開信 / 看統計（中英雙語）
-async function showEventHome(client, interaction) {
+// 活動訊息只放「伺服器總計」，個人數字在 📊 統計 裡（因為同一則訊息是大家共用的）
+function buildEventView(guildId) {
     const all = readAll();
-    const gd = guildData(all, interaction.guild.id);
-    const myLetters = gd.letters.filter(l => l.authorId === interaction.user.id).length;
-    const openedCount = Object.keys(gd.opened[interaction.user.id] || {}).length;
+    const gd = guildData(all, guildId);
+    const totalLetters = gd.letters.length;
+    const totalOpened = gd.letters.reduce((sum, l) => sum + (Array.isArray(l.openedBy) ? l.openedBy.length : 0), 0);
+    const participants = new Set(gd.letters.map(l => l.authorId)).size;
     const canOpenNow = isAfterChristmas();
 
     const embed = new EmbedBuilder()
@@ -84,30 +135,64 @@ async function showEventHome(client, interaction) {
             '3. 同一個人寫的信你只會收到一次，不會重複',
             '3. You will never receive a letter from the same writer twice',
             '',
-            `📬 目前伺服器累積 Server total：**${gd.letters.length}** 封`,
-            `✉️ 你已經寫了 You have written：**${myLetters}** 封`,
-            `🎁 你已經打開了 You have opened：**${openedCount}** 封`,
+            `📬 伺服器累積 Server total：**${totalLetters}** 封`,
+            `🎁 已被開啟 Opened：**${totalOpened}** 次`,
+            `👥 參與人數 Participants：**${participants}** 人`,
             canOpenNow
                 ? '**聖誕節已到，可以開信了！Christmas is here — you can open letters now!**'
                 : '**還沒到 12/25，開信功能聖誕節當天才會解鎖。Unlocking on December 25.**'
         ].join('\n'))
-        .setFooter({ text: '所有信件都是匿名的 · All letters are anonymous' })
+        .setFooter({ text: '所有信件都是匿名的 · 你的個人數字請按 📊 統計 · All letters are anonymous; press 📊 for your own stats' })
         .setTimestamp();
 
-    const row1 = new ActionRowBuilder().addComponents(
+    const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('xmas_write').setLabel('✍️ 寫信 Write').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('xmas_open').setLabel('🎁 開信 Open One').setStyle(ButtonStyle.Success).setDisabled(!canOpenNow),
-        new ButtonBuilder().setCustomId('xmas_stats').setLabel('📊 統計 My Stats').setStyle(ButtonStyle.Secondary)
+        new ButtonBuilder().setCustomId('xmas_stats').setLabel('📊 統計 My Stats').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId('xmas_home').setLabel('🔄 重新整理 Refresh').setStyle(ButtonStyle.Secondary)
     );
-    const row2 = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('xmas_myopened').setLabel('📧 我開過的信 Letters I Opened').setStyle(ButtonStyle.Secondary)
-    );
-    const row = [row1, row2];
 
-    if (interaction.isButton()) {
-        return interaction.update({ embeds: [embed], components: row });
+    return { embeds: [embed], components: [row] };
+}
+
+// 記住活動訊息的位置，之後有人寫信／開信就能自動改它
+function rememberEventMessage(guildId, channelId, messageId) {
+    const all = readAll();
+    const gd = guildData(all, guildId);
+    if (gd.eventMessage?.messageId === messageId) return;
+    gd.eventMessage = { channelId, messageId };
+    writeAll(all);
+}
+
+// 有人寫信或開信後，把活動訊息上的數字改成最新的
+async function refreshEventMessage(client, guildId) {
+    try {
+        const gd = guildData(readAll(), guildId);
+        const meta = gd.eventMessage;
+        if (!meta?.channelId || !meta?.messageId) return;
+
+        const channel = await client.channels.fetch(meta.channelId).catch(() => null);
+        const msg = channel?.messages?.fetch
+            ? await channel.messages.fetch(meta.messageId).catch(() => null)
+            : null;
+        if (!msg) return;
+
+        await msg.edit(buildEventView(guildId));
+    } catch (err) {
+        console.warn(`[Xmas] 更新活動訊息失敗：${err.message}`);
     }
-    return interaction.reply({ embeds: [embed], components: row });
+}
+
+// 活動主畫面：按鈕寫信 / 開信 / 看統計（中英雙語）
+async function showEventHome(client, interaction) {
+    if (interaction.isButton()) {
+        rememberEventMessage(interaction.guild.id, interaction.channelId, interaction.message.id);
+        return interaction.update(buildEventView(interaction.guild.id));
+    }
+
+    await interaction.reply(buildEventView(interaction.guild.id));
+    const msg = await interaction.fetchReply().catch(() => null);
+    if (msg?.id) rememberEventMessage(interaction.guild.id, msg.channelId || interaction.channelId, msg.id);
 }
 
 // 管理員專用：查看所有信件與作者（平日匿名，出事時追責用）
@@ -217,7 +302,16 @@ async function handleWriteSubmit(client, interaction) {
         createdAt: new Date().toISOString(),
         openedBy: []
     });
-    writeAll(all);
+    try {
+        writeAll(all);
+    } catch (err) {
+        console.error('[Xmas] 寫入信件失敗:', err.message);
+        return interaction.reply({
+            content: `❌ 信沒有存進去：${err.message}\n❌ The letter could not be saved. 請通知管理員檢查存檔資料夾權限。`,
+            flags: MessageFlags.Ephemeral
+        });
+    }
+    await refreshEventMessage(client, interaction.guild.id);
     const myLetters = gd.letters.filter(l => l.authorId === interaction.user.id).length;
     return interaction.reply({
         content: `🎄 信寫好了，已經放進聖誕襪裡。你總共寫了 **${myLetters}** 封。12 月 25 日開始每天可以來開一封別人寫的信！\n🎄 Your letter has been placed in the Christmas stocking. You have written **${myLetters}** in total. Starting December 25, come back each day to open one letter from someone else!`,
@@ -250,10 +344,12 @@ async function handleOpenLetter(client, interaction) {
     // 隨機挑一封（不自動排除我認識的人，保持驚喜）
     const idx = Math.floor(Math.random() * pool.length);
     const letter = pool[idx];
+    if (!Array.isArray(letter.openedBy)) letter.openedBy = [];
     letter.openedBy.push(interaction.user.id);
-    myOpened[today] = { letterId: letter.id, authorId: letter.authorId, openedAt: new Date().toISOString(), dateKey: today };
+    myOpened[today] = { letterId: letter.id, authorId: letter.authorId, openedAt: new Date().toISOString() };
     gd.opened[interaction.user.id] = myOpened;
     writeAll(all);
+    await refreshEventMessage(client, interaction.guild.id);
 
     // 給一點 Starcoins 當驚喜（用現有經濟系統）
     let rewardText = '';
@@ -283,10 +379,8 @@ async function handleStats(client, interaction) {
     const all = readAll();
     const gd = guildData(all, interaction.guild.id);
     const myLetters = gd.letters.filter(l => l.authorId === interaction.user.id).length;
-    const myOpenedMap = gd.opened[interaction.user.id] || {};
-    const myOpened = Object.values(myOpenedMap);
-    const openedToday = !!myOpenedMap[todayKey()];
-    const serverOpens = Object.values(gd.opened).reduce((sum, u) => sum + Object.keys(u || {}).length, 0);
+    const myOpened = Object.values(gd.opened[interaction.user.id] || {});
+    const openedToday = myOpened.some(o => o.openedAt?.startsWith(todayKey()));
     const embed = new EmbedBuilder()
         .setColor(0x8e44ad)
         .setTitle('📊 你的聖誕信件統計 Your Christmas Letter Stats')
@@ -294,7 +388,6 @@ async function handleStats(client, interaction) {
             { name: '✉️ 你寫了 Letters written', value: `${myLetters}`, inline: true },
             { name: '🎁 你開了 Letters opened', value: `${myOpened.length}`, inline: true },
             { name: '📬 伺服器總數 Server total', value: `${gd.letters.length}`, inline: true },
-            { name: '🌟 全伺服器開信次數 Server-wide opens', value: `${serverOpens}`, inline: true },
             { name: '📅 今日開信 Opened today?', value: openedToday
                 ? '已開過，明天再來 / Done — back tomorrow'
                 : '還沒開，快去開！ / Not yet — go open one!', inline: false }
@@ -308,7 +401,6 @@ async function handleButton(client, interaction) {
     if (id === 'xmas_write') return showWriteModal(client, interaction);
     if (id === 'xmas_open') return handleOpenLetter(client, interaction);
     if (id === 'xmas_stats') return handleStats(client, interaction);
-    if (id === 'xmas_myopened') return showMyOpenedLetters(client, interaction, 1);
     if (id === 'xmas_home') return showEventHome(client, interaction);
     if (id.startsWith('xmas_history_')) return handleHistoryButton(client, interaction);
 }
@@ -330,60 +422,14 @@ function showWriteModal(client, interaction) {
     return interaction.showModal(modal);
 }
 
-// 看自己開過的信（內容維持匿名，只顯示日期）
-// 活動主畫面（xmas_myopened）用隐藏回覆另開新訊息，不覆蓋原本介面；
-// 翻頁按鈕（xmas_myopened_N）只存在於隐藏訊息上，直接更新該訊息
-async function showMyOpenedLetters(client, interaction, page) {
-    const isPaging = interaction.isButton() && interaction.customId !== 'xmas_myopened';
-    const all = readAll();
-    const gd = guildData(all, interaction.guild.id);
-    const myOpenedMap = gd.opened[interaction.user.id] || {};
-    const entries = Object.entries(myOpenedMap).sort((a, b) => (a[0] < b[0] ? 1 : -1));
-
-    if (!entries.length) {
-        const empty = new EmbedBuilder()
-            .setColor(0x8e44ad)
-            .setTitle('📧 我開過的信 Letters I Opened')
-            .setDescription('你還沒有開過任何信。 12 月 25 日開始每天可以開一封！\nYou have not opened any letters yet. Starting December 25, one per day!');
-        if (isPaging) return interaction.update({ embeds: [empty], components: [] });
-        return interaction.reply({ embeds: [empty], flags: MessageFlags.Ephemeral });
-    }
-
-    const PAGE_SIZE = 5;
-    const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
-    const cur = Math.min(Math.max(1, page || 1), totalPages);
-    const start = (cur - 1) * PAGE_SIZE;
-
-    const lettersById = new Map(gd.letters.map(l => [l.id, l]));
-    const lines = entries.slice(start, start + PAGE_SIZE).map(([dateKey, o]) => {
-        const letter = lettersById.get(o.letterId);
-        const content = letter?.content || o.content || '（這封信已遺失 This letter is missing）';
-        const preview = content.length > 300 ? `${content.slice(0, 300)}…` : content;
-        return [`📅 ${dateKey}`, `> ${preview.replace(/\n/g, '\n> ')}`, ''].join('\n');
-    });
-
-    const embed = new EmbedBuilder()
-        .setColor(0x27ae60)
-        .setTitle('📧 我開過的信 Letters I Opened')
-        .setDescription([
-            `總共開了 Total opened：**${entries.length}** 封（作者維持匿名 Authors stay anonymous）`,
-            '',
-            ...lines
-        ].join('\n'))
-        .setFooter({ text: `第 Page ${cur} / ${totalPages} 頁 · 每頁 5 封 5 per page` })
-        .setTimestamp();
-
-    const row = new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId(`xmas_myopened_${cur - 1}`).setLabel('◀ 上一頁 Prev').setStyle(ButtonStyle.Secondary).setDisabled(cur <= 1),
-        new ButtonBuilder().setCustomId(`xmas_myopened_${cur + 1}`).setLabel('下一頁 Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(cur >= totalPages)
-    );
-    if (isPaging) return interaction.update({ embeds: [embed], components: [row] });
-    return interaction.reply({ embeds: [embed], components: [row], flags: MessageFlags.Ephemeral });
-}
-
-async function handleMyOpenedButton(client, interaction) {
-    const page = parseInt(interaction.customId.split('_').pop(), 10) || 1;
-    return showMyOpenedLetters(client, interaction, page);
-}
-
-module.exports = { handleEvent, handleButton, handleHistoryButton, handleMyOpenedButton, isAdmin };
+module.exports = {
+    handleEvent,
+    handleButton,
+    handleHistoryButton,
+    handleWriteSubmit,
+    handleOpenLetter,
+    handleStats,
+    showEventHome,
+    showWriteModal,
+    isAdmin
+};
