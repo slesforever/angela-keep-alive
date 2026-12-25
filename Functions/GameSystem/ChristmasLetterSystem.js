@@ -4,15 +4,24 @@
 //
 // 修正：module.exports 漏了 handleWriteSubmit（以及 handleOpenLetter / handleStats / showEventHome / showWriteModal），
 //       導致 Startup.js 呼叫 ChristmasLetterSystem.handleWriteSubmit 時噴 TypeError。
-//       覆蓋 Functions/GameSystem/ChristmasLetterSystem.js 即可。
 //
 // 修正 2：活動訊息上的數字是貼出當下算好的靜態文字，之後有人寫信或開信都不會自己變。
-//       現在會記住活動訊息的位置，有人寫信／開信就自動改那則訊息（不用手動按）；
-//       另外保留「🔄 重新整理 Refresh」按鈕當備用。
-//       因為同一則訊息是大家共用的，上面改放伺服器總計；個人數字請按「📊 統計」。
+//       現在會記住活動訊息的位置，有人寫信／開信就自動改那則訊息（不用手動按）。
 //
-// 修正 3：存檔位置改跟玩家資料同一個資料夾（PLAYER_DATA_DIR），重新部署不會被清掉；
-//       舊位置若有資料會自動搬過去。寫檔改成先寫 .tmp 再改名，避免中斷時檔案損壞。
+// 修正 3：存檔位置改跟玩家資料同一個資料夾（PLAYER_DATA_DIR）；寫檔改成先寫 .tmp 再改名。
+//
+// 修正 4（本次）：
+//   1) 修好「今天明明已經開過信，📊 統計 卻顯示今天還沒開」：
+//      開信時間存的是 UTC（toISOString），但「今天」是用台北時間算的。
+//      台北時間凌晨 0:00～8:00 開的信，UTC 日期還是前一天，用字串開頭比對就會對不上。
+//      現在改成直接看「以日期為 key 的開信紀錄」有沒有今天的 key（跟防止重複開信用的是同一個判斷），不會再誤判。
+//   2) 📊 統計 變成完整儀表板：
+//      伺服器總信數、被開過幾次、參與人數、今天開信人次，加上自己的寫了幾封／被開過幾次／收到幾封／今天開過了嗎。
+//      下面多了兩顆按鈕：
+//        📜 我寫的信 → 一封一封列出來，可以按 🗑️ 刪除（會再確認一次）
+//        💌 我收到的信 → 回頭看自己抽到過的每封信的內容
+//   3) 從私人訊息（統計、我的信…）按「🔄 重新整理」時，不會再把那則私人訊息記成活動訊息，
+//      原本這樣會把真正的活動訊息位置蓋掉，害自動更新失效。
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -73,7 +82,7 @@ function writeAll(data) {
 function guildData(all, g) {
     if (!all[g]) all[g] = { letters: [], opened: {} };
     if (!Array.isArray(all[g].letters)) all[g].letters = [];
-    if (typeof all[g].opened !== 'object') all[g].opened = {};
+    if (typeof all[g].opened !== 'object' || all[g].opened === null) all[g].opened = {};
     return all[g];
 }
 function todayKey() {
@@ -100,6 +109,39 @@ function denyAdmin(interaction) {
     });
 }
 
+// ─── 共用小工具 ────────────────────────────────────────────────
+const LETTERS_PER_PAGE = 5;    // 我的信：一頁 5 封
+const RECEIVED_PER_PAGE = 3;   // 我收到的信：一頁 3 封（內容比較長）
+
+function clip(text, max) {
+    const t = String(text || '');
+    return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+function oneLine(text, max) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+function openedTimesOf(letter) {
+    return Array.isArray(letter?.openedBy) ? letter.openedBy.length : 0;
+}
+function isEphemeralMessage(interaction) {
+    return !!interaction.message?.flags?.has?.(MessageFlags.Ephemeral);
+}
+// 從公開活動訊息按進來 → 回一則私人訊息；從私人訊息按進來 → 直接改那一則，不要愈按愈多則
+function respond(interaction, payload) {
+    if (isEphemeralMessage(interaction)) return interaction.update(payload);
+    return interaction.reply({ ...payload, flags: MessageFlags.Ephemeral });
+}
+function backToStatsRow() {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('xmas_stats').setLabel('◀ 回統計 Back to stats').setStyle(ButtonStyle.Secondary)
+    );
+}
+function pageNumber(raw, totalPages) {
+    const n = parseInt(raw, 10);
+    return Math.min(Math.max(1, Number.isFinite(n) ? n : 1), totalPages);
+}
+
 // ─── /event 指令入口（僅限管理員）────────────────────────────────
 async function handleEvent(client, interaction) {
     if (!isAdmin(interaction)) return denyAdmin(interaction);
@@ -113,7 +155,7 @@ function buildEventView(guildId) {
     const all = readAll();
     const gd = guildData(all, guildId);
     const totalLetters = gd.letters.length;
-    const totalOpened = gd.letters.reduce((sum, l) => sum + (Array.isArray(l.openedBy) ? l.openedBy.length : 0), 0);
+    const totalOpened = gd.letters.reduce((sum, l) => sum + openedTimesOf(l), 0);
     const participants = new Set(gd.letters.map(l => l.authorId)).size;
     const canOpenNow = isAfterChristmas();
 
@@ -142,7 +184,7 @@ function buildEventView(guildId) {
                 ? '**聖誕節已到，可以開信了！Christmas is here — you can open letters now!**'
                 : '**還沒到 12/25，開信功能聖誕節當天才會解鎖。Unlocking on December 25.**'
         ].join('\n'))
-        .setFooter({ text: '所有信件都是匿名的 · 你的個人數字請按 📊 統計 · All letters are anonymous; press 📊 for your own stats' })
+        .setFooter({ text: '所有信件都是匿名的 · 你的個人數字、自己的信、抽到的信請按 📊 統計 · All letters are anonymous; press 📊 for your own stats' })
         .setTimestamp();
 
     const row = new ActionRowBuilder().addComponents(
@@ -156,9 +198,11 @@ function buildEventView(guildId) {
 }
 
 // 記住活動訊息的位置，之後有人寫信／開信就能自動改它
-function rememberEventMessage(guildId, channelId, messageId) {
+// 修正 4-3：從私人訊息按重新整理時不要把私人訊息記成活動訊息
+function rememberEventMessage(interaction, channelId, messageId) {
+    if (isEphemeralMessage(interaction)) return;
     const all = readAll();
-    const gd = guildData(all, guildId);
+    const gd = guildData(all, interaction.guild.id);
     if (gd.eventMessage?.messageId === messageId) return;
     gd.eventMessage = { channelId, messageId };
     writeAll(all);
@@ -186,13 +230,13 @@ async function refreshEventMessage(client, guildId) {
 // 活動主畫面：按鈕寫信 / 開信 / 看統計（中英雙語）
 async function showEventHome(client, interaction) {
     if (interaction.isButton()) {
-        rememberEventMessage(interaction.guild.id, interaction.channelId, interaction.message.id);
+        rememberEventMessage(interaction, interaction.channelId, interaction.message.id);
         return interaction.update(buildEventView(interaction.guild.id));
     }
 
     await interaction.reply(buildEventView(interaction.guild.id));
     const msg = await interaction.fetchReply().catch(() => null);
-    if (msg?.id) rememberEventMessage(interaction.guild.id, msg.channelId || interaction.channelId, msg.id);
+    if (msg?.id) rememberEventMessage(interaction, msg.channelId || interaction.channelId, msg.id);
 }
 
 // 管理員專用：查看所有信件與作者（平日匿名，出事時追責用）
@@ -216,10 +260,9 @@ async function showHistory(client, interaction) {
     const lines = lettersNewestFirst.slice(start, start + PAGE_SIZE).map((l, i) => {
         const idx = lettersNewestFirst.length - start - i;
         const preview = l.content.length > 80 ? `${l.content.slice(0, 80)}…` : l.content;
-        const openedBy = Array.isArray(l.openedBy) ? l.openedBy.length : 0;
         return [
             `**#${idx}** — 作者 Author: <@${l.authorId}>`,
-            `📅 ${l.createdAt?.slice(0, 10) || '?'} ｜ 🎁 已被開啟 Opened: ${openedBy} 次`,
+            `📅 ${l.createdAt?.slice(0, 10) || '?'} ｜ 🎁 已被開啟 Opened: ${openedTimesOf(l)} 次`,
             `> ${preview.replace(/\n/g, ' ')}`
         ].join('\n');
     });
@@ -261,10 +304,9 @@ async function handleHistoryButton(client, interaction) {
     const lines = lettersNewestFirst.slice(start, start + PAGE_SIZE).map((l, i) => {
         const idx = lettersNewestFirst.length - start - i;
         const preview = l.content.length > 80 ? `${l.content.slice(0, 80)}…` : l.content;
-        const openedBy = Array.isArray(l.openedBy) ? l.openedBy.length : 0;
         return [
             `**#${idx}** — 作者 Author: <@${l.authorId}>`,
-            `📅 ${l.createdAt?.slice(0, 10) || '?'} ｜ 🎁 已被開啟 Opened: ${openedBy} 次`,
+            `📅 ${l.createdAt?.slice(0, 10) || '?'} ｜ 🎁 已被開啟 Opened: ${openedTimesOf(l)} 次`,
             `> ${preview.replace(/\n/g, ' ')}`
         ].join('\n');
     });
@@ -346,7 +388,8 @@ async function handleOpenLetter(client, interaction) {
     const letter = pool[idx];
     if (!Array.isArray(letter.openedBy)) letter.openedBy = [];
     letter.openedBy.push(interaction.user.id);
-    myOpened[today] = { letterId: letter.id, authorId: letter.authorId, openedAt: new Date().toISOString() };
+    // 用日期當 key（跟上面防重複、跟 📊 統計 的「今天開過了嗎」都是同一個判斷）
+    myOpened[today] = { letterId: letter.id, authorId: letter.authorId, date: today, openedAt: new Date().toISOString() };
     gd.opened[interaction.user.id] = myOpened;
     writeAll(all);
     await refreshEventMessage(client, interaction.guild.id);
@@ -374,36 +417,253 @@ async function handleOpenLetter(client, interaction) {
     return interaction.reply({ embeds: [embed], content: rewardText.trim() || undefined, flags: MessageFlags.Ephemeral });
 }
 
-// 我的統計
+// 📊 統計：伺服器總計 + 自己的數字（修正 4-1：今天開過了嗎改用日期 key 判斷）
 async function handleStats(client, interaction) {
     const all = readAll();
     const gd = guildData(all, interaction.guild.id);
-    const myLetters = gd.letters.filter(l => l.authorId === interaction.user.id).length;
-    const myOpened = Object.values(gd.opened[interaction.user.id] || {});
-    const openedToday = myOpened.some(o => o.openedAt?.startsWith(todayKey()));
+    const uid = interaction.user.id;
+    const today = todayKey();
+
+    const totalLetters = gd.letters.length;
+    const totalOpenedTimes = gd.letters.reduce((sum, l) => sum + openedTimesOf(l), 0);
+    const participants = new Set(gd.letters.map(l => l.authorId)).size;
+    const openedTodayCount = Object.values(gd.opened).filter(map => map && map[today]).length;
+
+    const myLetters = gd.letters.filter(l => l.authorId === uid);
+    const myOpenedMap = gd.opened[uid] || {};
+    const myReceivedCount = Object.keys(myOpenedMap).length;
+    const openedToday = !!myOpenedMap[today];
+    const myOpenedTimes = myLetters.reduce((sum, l) => sum + openedTimesOf(l), 0);
+
     const embed = new EmbedBuilder()
         .setColor(0x8e44ad)
-        .setTitle('📊 你的聖誕信件統計 Your Christmas Letter Stats')
+        .setTitle('📊 聖誕信件統計 Christmas Letter Stats')
         .addFields(
-            { name: '✉️ 你寫了 Letters written', value: `${myLetters}`, inline: true },
-            { name: '🎁 你開了 Letters opened', value: `${myOpened.length}`, inline: true },
-            { name: '📬 伺服器總數 Server total', value: `${gd.letters.length}`, inline: true },
-            { name: '📅 今日開信 Opened today?', value: openedToday
-                ? '已開過，明天再來 / Done — back tomorrow'
-                : '還沒開，快去開！ / Not yet — go open one!', inline: false }
+            {
+                name: '🌍 全伺服器 Server',
+                value: [
+                    `✉️ 總信數 Letters: **${totalLetters}** 封`,
+                    `🎁 被開過 Opened: **${totalOpenedTimes}** 次`,
+                    `👥 參與人數 Participants: **${participants}** 人`,
+                    `📅 今天開信人次 Opened today: **${openedTodayCount}** 人`
+                ].join('\n'),
+                inline: false
+            },
+            {
+                name: '🙋 你 You',
+                value: [
+                    `✍️ 你寫的 Written: **${myLetters.length}** 封（被開過 **${myOpenedTimes}** 次）`,
+                    `💌 你收到的 Received: **${myReceivedCount}** 封`,
+                    `📅 今天開過了嗎 Opened today? ${openedToday
+                        ? '✅ 已開過，明天再來 / Done — back tomorrow'
+                        : '❌ 還沒開，快去開！ / Not yet — go open one!'}`
+                ].join('\n'),
+                inline: false
+            }
+        )
+        .setFooter({ text: '📜 看／刪自己寫的信 · 💌 回頭看抽到的信 · Press the buttons below' })
+        .setTimestamp();
+
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('xmas_letters_1').setLabel(`📜 我寫的信 (${myLetters.length})`).setStyle(ButtonStyle.Primary).setDisabled(!myLetters.length),
+        new ButtonBuilder().setCustomId('xmas_recv_1').setLabel(`💌 我收到的信 (${myReceivedCount})`).setStyle(ButtonStyle.Primary).setDisabled(!myReceivedCount),
+        new ButtonBuilder().setCustomId('xmas_stats').setLabel('🔄 重新整理 Refresh').setStyle(ButtonStyle.Secondary)
+    );
+
+    return respond(interaction, { embeds: [embed], components: [row] });
+}
+
+// 📜 我寫的信（可刪除）
+async function showMyLetters(interaction, page) {
+    const all = readAll();
+    const gd = guildData(all, interaction.guild.id);
+    const mine = gd.letters.filter(l => l.authorId === interaction.user.id).reverse(); // 新的在上面
+
+    if (!mine.length) {
+        return respond(interaction, {
+            embeds: [new EmbedBuilder()
+                .setColor(0x8e44ad)
+                .setTitle('📜 我寫的信 My letters')
+                .setDescription('你還沒有寫過信。按活動訊息上的「✍️ 寫信」寫一封吧！\nYou have not written any letters yet. Press "✍️ Write" on the event message.')],
+            components: [backToStatsRow()]
+        });
+    }
+
+    const totalPages = Math.max(1, Math.ceil(mine.length / LETTERS_PER_PAGE));
+    const p = pageNumber(page, totalPages);
+    const start = (p - 1) * LETTERS_PER_PAGE;
+    const slice = mine.slice(start, start + LETTERS_PER_PAGE);
+
+    const lines = slice.map((l, i) => {
+        const idx = mine.length - start - i;
+        return `**#${idx}** · ${l.createdAt?.slice(0, 10) || '?'} · 🎁 被開過 ${openedTimesOf(l)} 次\n> ${oneLine(l.content, 100)}`;
+    });
+
+    const embed = new EmbedBuilder()
+        .setColor(0x8e44ad)
+        .setTitle('📜 我寫的信 My letters')
+        .setDescription([
+            `你總共寫了 **${mine.length}** 封。 You have written **${mine.length}** letters.`,
+            '',
+            ...lines
+        ].join('\n'))
+        .setFooter({ text: `第 Page ${p} / ${totalPages} 頁 · 每頁 ${LETTERS_PER_PAGE} 封 · 按下面的 🗑️ 可以刪掉自己的信` })
+        .setTimestamp();
+
+    const delRow = new ActionRowBuilder();
+    slice.forEach((l, i) => {
+        const idx = mine.length - start - i;
+        delRow.addComponents(
+            new ButtonBuilder().setCustomId(`xmas_del_${l.id}`).setLabel(`🗑️ 刪除 #${idx}`).setStyle(ButtonStyle.Danger)
         );
-    return interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+    });
+
+    const navRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`xmas_letters_${p - 1}`).setLabel('◀ 上一頁 Prev').setStyle(ButtonStyle.Secondary).setDisabled(p <= 1),
+        new ButtonBuilder().setCustomId(`xmas_letters_${p + 1}`).setLabel('下一頁 Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(p >= totalPages),
+        new ButtonBuilder().setCustomId('xmas_stats').setLabel('◀ 回統計 Back').setStyle(ButtonStyle.Secondary)
+    );
+
+    return respond(interaction, { embeds: [embed], components: [delRow, navRow] });
+}
+
+// 刪除前再確認一次
+async function confirmDelete(interaction, letterId) {
+    const all = readAll();
+    const gd = guildData(all, interaction.guild.id);
+    const letter = gd.letters.find(l => l.id === letterId);
+
+    if (!letter || letter.authorId !== interaction.user.id) {
+        return respond(interaction, {
+            embeds: [new EmbedBuilder()
+                .setColor(0xe67e22)
+                .setTitle('⚠️ 找不到這封信 Letter not found')
+                .setDescription('這封信可能已經刪掉了。\nThis letter may already have been deleted.')],
+            components: [backToStatsRow()]
+        });
+    }
+
+    const embed = new EmbedBuilder()
+        .setColor(0xe74c3c)
+        .setTitle('🗑️ 確定要刪除這封信嗎？ Delete this letter?')
+        .setDescription(clip(letter.content, 1200))
+        .addFields({ name: '🎁 已被開啟 Opened', value: `${openedTimesOf(letter)} 次`, inline: true })
+        .setFooter({ text: '刪掉之後這封信不會再被抽到，也救不回來。已經抽到的人還是看得到內容。' });
+
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`xmas_delok_${letter.id}`).setLabel('🗑️ 確認刪除 Delete').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId('xmas_letters_1').setLabel('↩️ 取消 Cancel').setStyle(ButtonStyle.Secondary)
+    );
+
+    return respond(interaction, { embeds: [embed], components: [row] });
+}
+
+// 真的刪掉（只能刪自己的）
+async function deleteMyLetter(client, interaction, letterId) {
+    const all = readAll();
+    const gd = guildData(all, interaction.guild.id);
+    const letter = gd.letters.find(l => l.id === letterId);
+
+    if (!letter || letter.authorId !== interaction.user.id) {
+        return respond(interaction, {
+            embeds: [new EmbedBuilder()
+                .setColor(0xe67e22)
+                .setTitle('⚠️ 找不到這封信 Letter not found')
+                .setDescription('這封信可能已經刪掉了。\nThis letter may already have been deleted.')],
+            components: [backToStatsRow()]
+        });
+    }
+
+    gd.letters = gd.letters.filter(l => l.id !== letterId);
+    writeAll(all);
+    await refreshEventMessage(client, interaction.guild.id);
+
+    const remaining = gd.letters.filter(l => l.authorId === interaction.user.id).length;
+    return respond(interaction, {
+        embeds: [new EmbedBuilder()
+            .setColor(0x2ecc71)
+            .setTitle('✅ 已刪除 Deleted')
+            .setDescription(`這封信已經刪掉了。你現在還有 **${remaining}** 封信。\nThe letter has been deleted. You now have **${remaining}** letters.`)],
+        components: [new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setCustomId('xmas_letters_1').setLabel('📜 回我的信 Back to my letters').setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId('xmas_stats').setLabel('📊 回統計 Back to stats').setStyle(ButtonStyle.Secondary)
+        )]
+    });
+}
+
+// 💌 我收到的信（回頭看抽到過的內容）
+async function showReceived(interaction, page) {
+    const all = readAll();
+    const gd = guildData(all, interaction.guild.id);
+    const myOpenedMap = gd.opened[interaction.user.id] || {};
+    const entries = Object.entries(myOpenedMap)
+        .map(([date, o]) => ({ date, ...o }))
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); // 新的在上面
+
+    if (!entries.length) {
+        return respond(interaction, {
+            embeds: [new EmbedBuilder()
+                .setColor(0x8e44ad)
+                .setTitle('💌 我收到的信 Letters I opened')
+                .setDescription('你還沒開過信。12 月 25 日開始每天可以開一封。\nYou have not opened any letters yet. From December 25 you can open one each day.')],
+            components: [backToStatsRow()]
+        });
+    }
+
+    const totalPages = Math.max(1, Math.ceil(entries.length / RECEIVED_PER_PAGE));
+    const p = pageNumber(page, totalPages);
+    const start = (p - 1) * RECEIVED_PER_PAGE;
+    const slice = entries.slice(start, start + RECEIVED_PER_PAGE);
+
+    const fields = slice.map((o, i) => {
+        const idx = entries.length - start - i;
+        const letter = gd.letters.find(l => l.id === o.letterId);
+        return {
+            name: `#${idx} · ${o.date || '?'}`,
+            value: letter ? clip(letter.content, 900) : '（這封信已被作者刪除 / deleted by the author）'
+        };
+    });
+
+    const embed = new EmbedBuilder()
+        .setColor(0x27ae60)
+        .setTitle('💌 我收到的信 Letters I opened')
+        .setDescription(`你總共收到 **${entries.length}** 封。 You have received **${entries.length}** letters.`)
+        .addFields(...fields)
+        .setFooter({ text: `第 Page ${p} / ${totalPages} 頁 · 每頁 ${RECEIVED_PER_PAGE} 封 · 這些信都是匿名的` })
+        .setTimestamp();
+
+    const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`xmas_recv_${p - 1}`).setLabel('◀ 上一頁 Prev').setStyle(ButtonStyle.Secondary).setDisabled(p <= 1),
+        new ButtonBuilder().setCustomId(`xmas_recv_${p + 1}`).setLabel('下一頁 Next ▶').setStyle(ButtonStyle.Secondary).setDisabled(p >= totalPages),
+        new ButtonBuilder().setCustomId('xmas_stats').setLabel('◀ 回統計 Back').setStyle(ButtonStyle.Secondary)
+    );
+
+    return respond(interaction, { embeds: [embed], components: [row] });
 }
 
 // 按鈕入口
 async function handleButton(client, interaction) {
     const id = interaction.customId;
+
     if (id === 'xmas_write') return showWriteModal(client, interaction);
     if (id === 'xmas_open') return handleOpenLetter(client, interaction);
     if (id === 'xmas_stats') return handleStats(client, interaction);
     if (id === 'xmas_home') return showEventHome(client, interaction);
     if (id.startsWith('xmas_history_')) return handleHistoryButton(client, interaction);
+
+    // 我的信 / 我收到的信 / 刪除
+    if (id === 'xmas_letters') return showMyLetters(interaction, 1);
+    let m = id.match(/^xmas_letters_(\d+)$/);
+    if (m) return showMyLetters(interaction, m[1]);
+
+    if (id === 'xmas_recv') return showReceived(interaction, 1);
+    m = id.match(/^xmas_recv_(\d+)$/);
+    if (m) return showReceived(interaction, m[1]);
+
+    if (id.startsWith('xmas_delok_')) return deleteMyLetter(client, interaction, id.slice('xmas_delok_'.length));
+    if (id.startsWith('xmas_del_')) return confirmDelete(interaction, id.slice('xmas_del_'.length));
 }
+
 function showWriteModal(client, interaction) {
     const { ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
     const modal = new ModalBuilder().setCustomId('xmas_letter_modal').setTitle('匿名聖誕信 Anonymous Letter');
@@ -431,5 +691,9 @@ module.exports = {
     handleStats,
     showEventHome,
     showWriteModal,
+    showMyLetters,
+    showReceived,
+    confirmDelete,
+    deleteMyLetter,
     isAdmin
 };
